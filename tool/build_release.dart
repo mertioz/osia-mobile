@@ -168,7 +168,7 @@ Future<void> main(List<String> arguments) async {
   stdout.writeln(const JsonEncoder.withIndent('  ').convert(policy));
   stdout.writeln(
     'Validated OSIA production release policy '
-    '(LAN=true, WebRTC=true, relay=true, authenticated runtime ICE=v1).',
+    '(LAN=true, WebRTC=true, encrypted signaling=true, authenticated runtime ICE=v1).',
   );
   if (validateOnly) {
     return;

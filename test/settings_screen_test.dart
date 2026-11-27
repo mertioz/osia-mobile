@@ -287,8 +287,9 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     expect(
       find.text(osiaStringsForCode('en').pcSettingsUnavailable),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(find.text(osiaStringsForCode('en').loading), findsOneWidget);
     await tester.ensureVisible(find.text(osiaStringsForCode('en').retry));
     await tester.tap(find.text(osiaStringsForCode('en').retry));
     await tester.pump();

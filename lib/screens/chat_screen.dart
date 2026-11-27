@@ -302,7 +302,6 @@ class _ChatScreenState extends State<ChatScreen> {
   // chat screen push state updates (models arriving, load timing out) into
   // a sheet that's already on screen.
   ValueNotifier<ModelSelectorState>? _modelSelectorNotifier;
-  Timer? _modelLoadTimeout;
 
   // Index of the entry currently receiving streamed chunks (null when idle).
   int? _streamingIndex;
@@ -551,6 +550,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         setState(() {
           _connState = state;
+          _modelSelectorNotifier?.value = _modelPickerState();
           if (state != ws.ConnectionState.connected) {
             _chatSlashExtensions = false;
             _controlCommand = false;
@@ -561,10 +561,6 @@ class _ChatScreenState extends State<ChatScreen> {
           _bannerSeq++;
           if (state == ws.ConnectionState.connected) {
             _connError = null;
-            // Ask for available models once the socket is up.
-            _wsService.sendGetModels();
-            // Pull config too, so we know whether the AI hierarchy is on.
-            _wsService.sendGetConfig();
             final pendingProjectCreate = _projectCreateOperationId;
             final pendingProjectName = _projectCreateName;
             if (pendingProjectCreate != null && pendingProjectName != null) {
@@ -711,8 +707,10 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       _connState = ws.ConnectionState.connected;
       _connError = null;
-      _wsService.sendGetModels();
-      _wsService.sendGetConfig();
+      final latestModels = _wsService.latestModels;
+      if (latestModels != null && !buffered.contains(latestModels)) {
+        _onMessage(latestModels);
+      }
     } else {
       // Fresh connection (relaunch or a handed-over socket that dropped during
       // navigation).
@@ -1710,13 +1708,7 @@ class _ChatScreenState extends State<ChatScreen> {
         // list into it so it stops spinning.
         final notifier = _modelSelectorNotifier;
         if (notifier != null) {
-          _modelLoadTimeout?.cancel();
-          notifier.value = ModelSelectorState(
-            models: models,
-            isLoading: false,
-            reasoning: _reasoning,
-            reasoningReady: _reasoningConfigLoaded,
-          );
+          notifier.value = _modelPickerState();
         }
     }
   }
@@ -6029,38 +6021,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  ModelSelectorState _modelPickerState() => ModelSelectorState.fromConnection(
+    _wsService,
+    _models,
+    OsiaL10n.of(context).modelsLoadFailed,
+    reasoning: _reasoning,
+    reasoningReady: _reasoningConfigLoaded,
+  );
+
   Future<void> _openModelSelector() async {
     // The sheet listens to this notifier so we can flip from spinner →
     // model list (or → error) after it's already on screen.
-    final notifier = ValueNotifier<ModelSelectorState>(
-      ModelSelectorState(
-        models: _models,
-        isLoading: _models.isEmpty,
-        reasoning: _reasoning,
-        reasoningReady: _reasoningConfigLoaded,
-      ),
-    );
+    final notifier = ValueNotifier<ModelSelectorState>(_modelPickerState());
     _modelSelectorNotifier = notifier;
-    _modelLoadTimeout?.cancel();
 
     // Refresh even when a cached list exists so PC-side key/account/local-model
     // changes are reflected without an app restart or reconnect.
     _wsService.sendGetModels();
-
-    if (_models.isEmpty) {
-      final strings = OsiaL10n.of(context);
-      _modelLoadTimeout = Timer(const Duration(seconds: 5), () {
-        if (_modelSelectorNotifier != notifier) return;
-        if (notifier.value.models.isNotEmpty) return;
-        notifier.value = ModelSelectorState(
-          models: const [],
-          isLoading: false,
-          errorMessage: strings.modelsLoadFailed,
-          reasoning: _reasoning,
-          reasoningReady: _reasoningConfigLoaded,
-        );
-      });
-    }
 
     try {
       ws.OsiaModel? picked;
@@ -6084,8 +6061,6 @@ class _ChatScreenState extends State<ChatScreen> {
         _wsService.sendSetModel(chosen, provider: picked!.provider);
       }
     } finally {
-      _modelLoadTimeout?.cancel();
-      _modelLoadTimeout = null;
       _modelSelectorNotifier = null;
       notifier.dispose();
     }
@@ -6168,7 +6143,6 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final file in List<PreparedAttachment>.of(_pendingAttachments)) {
       unawaited(file.delete());
     }
-    _modelLoadTimeout?.cancel();
     _convLoadRetry?.cancel();
     _firstTokenTimer?.cancel();
     _acceptedTurnTimer?.cancel();

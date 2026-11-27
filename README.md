@@ -6,12 +6,9 @@ end-to-end protected between the paired phone and PC.
 
 ## Production transport behavior
 
-Every official installation selects one authoritative application transport in
-this order:
-
-1. pinned-TLS/E2E LAN direct, discovered through `_osia._tcp.local.`;
-2. direct data-only WebRTC over an ordered reliable DataChannel;
-3. the endpoint-encrypted OSIA relay.
+The phone first tries authenticated LAN, discovered through `_osia._tcp.local.`,
+then direct WebRTC over an ordered, reliable DataChannel. The public Worker
+provides encrypted signaling. Its application relay is disabled.
 
 LAN and WebRTC are enabled automatically by the official release helper. The PC
 sends the trusted STUN-only ICE configuration to the mobile app only inside the
@@ -19,10 +16,8 @@ authenticated E2E control session. The APK contains no PC host, IP, certificate
 pin, pairing alias, STUN-resolved address, token, TURN credential, or other
 installation identity.
 
-Direct WebRTC cannot cross every NAT or firewall. "Enabled for everyone" means
-every installation attempts WebRTC automatically after LAN fails; bounded
-failure safely commits the relay. OSIA never resends or changes transport during
-an active turn.
+If NAT or firewall rules prevent a direct connection and LAN is unavailable,
+the phone stays offline. OSIA preserves active turns across reconnects.
 
 ## Build
 
@@ -33,8 +28,9 @@ flutter pub get
 flutter build apk --release
 ```
 
-LAN, WebRTC, and encrypted relay fallback are enabled by default. Diagnostic
-builds can still disable direct transports explicitly with `--dart-define`.
+Official builds enable LAN, WebRTC and the secure signaling socket. The legacy
+`relay_fallback_v1` build flag keeps that socket available for pairing and ICE.
+The public Worker decides whether application traffic may use the relay.
 
 The policy-validating helper remains available for official release checks:
 

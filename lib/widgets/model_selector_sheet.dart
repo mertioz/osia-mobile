@@ -7,7 +7,7 @@ import '../theme.dart';
 
 /// Snapshot of the sheet's view-state. Pushed by the chat screen through a
 /// [ValueListenable] so the bottom sheet can react to models arriving
-/// (or to the load timing out) after it was opened.
+/// or the connection changing after it was opened.
 class ModelSelectorState {
   final List<ws.OsiaModel> models;
   final bool isLoading;
@@ -22,6 +22,27 @@ class ModelSelectorState {
     this.reasoning = const ws.OsiaReasoningConfig(),
     this.reasoningReady = true,
   });
+
+  factory ModelSelectorState.fromConnection(
+    ws.WebSocketService service,
+    List<ws.OsiaModel> previous,
+    String error, {
+    ws.OsiaReasoningConfig reasoning = const ws.OsiaReasoningConfig(),
+    bool reasoningReady = true,
+  }) {
+    final snapshot = service.latestModels;
+    final models = snapshot?.models ?? previous;
+    final failed =
+        snapshot?.failed == true ||
+        service.state == ws.ConnectionState.disconnected;
+    return ModelSelectorState(
+      models: models,
+      isLoading: models.isEmpty && snapshot == null && !failed,
+      errorMessage: failed && models.isEmpty ? error : null,
+      reasoning: reasoning,
+      reasoningReady: reasoningReady,
+    );
+  }
 }
 
 typedef ModelReasoningChanged =

@@ -889,12 +889,14 @@ class ModelsListMessage extends OsiaMessage {
   final String? current;
   final String? currentProvider;
   final ChatGptAccountState account;
+  final bool failed;
   const ModelsListMessage({
     required this.models,
     this.providers = const [],
     this.current,
     this.currentProvider,
     this.account = const ChatGptAccountState(),
+    this.failed = false,
   });
 }
 
@@ -2281,6 +2283,9 @@ class WebSocketService {
 
   final StreamController<ConfigData> _configCtrl =
       StreamController<ConfigData>.broadcast();
+  ConfigData? _latestConfig;
+  ModelsListMessage? _latestModels;
+  ModelsListMessage? get latestModels => _latestModels;
 
   final StreamController<ChatGptAccountState> _chatGptAccountCtrl =
       StreamController<ChatGptAccountState>.broadcast();
@@ -2428,7 +2433,16 @@ class WebSocketService {
 
   /// Stream of full config snapshots (one per `get_config` reply). Kept off
   /// [messageStream] so the chat screen's sealed-message switch is untouched.
-  Stream<ConfigData> get configStream => _configCtrl.stream;
+  Stream<ConfigData> get configStream => Stream<ConfigData>.multi((listener) {
+    final snapshot = _latestConfig;
+    if (snapshot != null) listener.add(snapshot);
+    final sub = _configCtrl.stream.listen(
+      listener.add,
+      onError: listener.addError,
+      onDone: listener.close,
+    );
+    listener.onCancel = sub.cancel;
+  }, isBroadcast: true);
 
   /// Sanitized ChatGPT-account status and ephemeral device-code updates.
   Stream<ChatGptAccountState> get chatGptAccountStream =>
@@ -3669,6 +3683,7 @@ class WebSocketService {
   bool _relayCommitConfirmed = false;
   bool _relayCommitAuthorized = false;
   bool _relaySignalingStandby = false;
+  bool _relayApplicationEnabled = true;
   bool _relayPcRequiresCommit = false;
   Completer<LanPairingIdentity?>? _lanProvisioningCompleter;
   Completer<WebRtcCapability?>? _webRtcCapabilityCompleter;
@@ -5090,8 +5105,11 @@ class WebSocketService {
     for (final requestId in _pendingChatCancellationRequests.toList()) {
       _dispatchChatCancellation(requestId);
     }
-    sendGetChatGptAccount();
+    // The Store host dispatches get_models independently. Start it before
+    // get_config so both reads run immediately, including with older hosts.
     sendGetModels();
+    sendGetConfig();
+    sendGetChatGptAccount();
     sendGetBrowserStatus();
     sendGetDocumentStatus();
   }
@@ -5419,11 +5437,19 @@ class WebSocketService {
         _relayPeerE2eReady &&
         _relayE2eKeys != null) {
       if (!_directFirstEnabled) {
+        if (!_relayApplicationEnabled) {
+          _failRelayHandshake(kRelayUnreachableError);
+          return;
+        }
         _markConnected();
         _completeRelayReady(true);
         return;
       }
       if (!_relayPcRequiresCommit) {
+        if (!_relayApplicationEnabled) {
+          _failRelayHandshake(kRelayUnreachableError);
+          return;
+        }
         var activated = false;
         if (_transportLease?.active != true) {
           final lease = _transportCoordinator.tryAcquire(
@@ -5547,6 +5573,8 @@ class WebSocketService {
     if (_disposed || _connectionCtrl.isClosed) return;
     if (_state == newState) return;
     if (newState != ConnectionState.connected) {
+      _latestModels = null;
+      _latestConfig = null;
       // Only the outstanding requests belong to the lost transport. Keep
       // applied cursors so the next transport requests the exact missing suffix.
       _pendingApplicationReplayStreams.clear();
@@ -6379,7 +6407,8 @@ class WebSocketService {
   }
 
   Future<bool> _commitRelayStandby(int connectGeneration) async {
-    if (_channel == null ||
+    if (!_relayApplicationEnabled ||
+        _channel == null ||
         _relayConfig == null ||
         !_relaySignalingStandby ||
         !_relayPcReady ||
@@ -6580,6 +6609,10 @@ class WebSocketService {
       return false;
     }
     final stableFrame = Map<String, dynamic>.from(frame);
+    if (!_relayApplicationEnabled &&
+        !webRtcSignalEventTypes.contains(stableFrame['event_type'])) {
+      return false;
+    }
     final clientRequestId = frame['client_request_id']?.toString() ?? '';
     if (clientRequestId.isNotEmpty) {
       _relayLastOutboundRequestId = clientRequestId;
@@ -6727,7 +6760,7 @@ class WebSocketService {
     );
     return <String, Object?>{
       'v': 2,
-      'type': 'E2E_FRAME',
+      'type': _relayApplicationEnabled ? 'E2E_FRAME' : 'E2E_SIGNAL',
       'role': 'mobile',
       'pair_id': config.pairId,
       'seq': seq,
@@ -7119,7 +7152,8 @@ class WebSocketService {
         return true;
       }
       if (frame['type'] == 'transport_committed') {
-        if (!_directFirstEnabled ||
+        if (!_relayApplicationEnabled ||
+            !_directFirstEnabled ||
             frame.length != 3 ||
             frame['transport'] != 'relay' ||
             frame['attempt_id'] != _relayCommitAttemptId ||
@@ -7131,6 +7165,7 @@ class WebSocketService {
         _maybeCompleteRelayReady();
         return true;
       }
+      if (!_relayApplicationEnabled) return false;
       if (_directFirstEnabled &&
           _relaySignalingStandby &&
           !_relayCommitConfirmed) {
@@ -7340,6 +7375,8 @@ class WebSocketService {
             break;
           }
           debugPrint('[OSIA Relay] pair confirmed');
+          _relayApplicationEnabled =
+              payload['application_relay_enabled'] != false;
           _relayPairConfirmed = true;
           _sendRelayE2eHello();
           _sendRelayMobileReady();
@@ -7655,7 +7692,7 @@ class WebSocketService {
           _setState(ConnectionState.disconnected);
           return;
         }
-        if (!allowLegacyRendezvousFallback) {
+        if (!_relayApplicationEnabled || !allowLegacyRendezvousFallback) {
           final error = _relayHandshakeFailure ?? kRelayE2eUnavailableError;
           debugPrint(
             '[OSIA Relay] E2E connection failed; legacy fallback disabled',
@@ -7678,7 +7715,7 @@ class WebSocketService {
           _setState(ConnectionState.disconnected);
           return;
         }
-        if (!allowLegacyRendezvousFallback) {
+        if (!_relayApplicationEnabled || !allowLegacyRendezvousFallback) {
           debugPrint(
             '[OSIA Relay] Relay setup failed; legacy rendezvous fallback disabled',
           );
@@ -8248,15 +8285,17 @@ class WebSocketService {
           debugPrint(
             '[OSIA WS] models_list: ${list.length} model(s), current=$current',
           );
-          _emit(
-            ModelsListMessage(
-              models: list,
-              providers: providers,
-              current: current,
-              currentProvider: currentProvider,
-              account: account,
-            ),
+          final snapshot = ModelsListMessage(
+            models: list,
+            providers: providers,
+            current: current,
+            currentProvider: currentProvider,
+            account: account,
+            failed: catalogue is Map && catalogue['error'] == true,
           );
+          _latestModels = snapshot;
+          // Model metadata is independent of the paced conversation text stream.
+          if (!_messageCtrl.isClosed) _messageCtrl.add(snapshot);
         case 'chatgpt_account_state':
           _acceptChatGptAccountSnapshot(json['account'], standalone: true);
         case 'config':
@@ -8266,6 +8305,7 @@ class WebSocketService {
           final cfg = json['config'];
           if (cfg is Map) {
             final data = ConfigData.fromJson(cfg.cast<String, dynamic>());
+            _latestConfig = data;
             debugPrint(
               '[OSIA WS] config received: ${data.skills.length} skill(s), '
               '${data.cronJobs.length} cron job(s), '

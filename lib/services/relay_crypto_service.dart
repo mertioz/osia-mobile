@@ -131,8 +131,9 @@ List<Map<String, Object?>> buildRelayE2eChunks(
   required String chunkId,
   required int Function(int chunkIndex) relaySeqForIndex,
 }) {
-  if (envelope['type'] != 'E2E_FRAME') {
-    throw RelayCryptoException('only E2E_FRAME can be chunked');
+  final signal = envelope['type'] == 'E2E_SIGNAL';
+  if (!signal && envelope['type'] != 'E2E_FRAME') {
+    throw RelayCryptoException('invalid encrypted envelope type for chunking');
   }
   final ciphertext = _requireString('ciphertext', envelope['ciphertext']);
   final totalBytes = utf8.encode(ciphertext).length;
@@ -158,7 +159,7 @@ List<Map<String, Object?>> buildRelayE2eChunks(
     final end = min(start + relayE2eChunkCiphertextChars, ciphertext.length);
     final chunk = <String, Object?>{
       'v': envelope['v'],
-      'type': 'E2E_CHUNK',
+      'type': signal ? 'E2E_SIGNAL_CHUNK' : 'E2E_CHUNK',
       'role': envelope['role'],
       'pair_id': envelope['pair_id'],
       'seq': relaySeqForIndex(index),

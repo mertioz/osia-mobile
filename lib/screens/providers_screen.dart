@@ -599,6 +599,7 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
   void initState() {
     super.initState();
     _connection = widget.wsService.state;
+    _models = widget.wsService.latestModels?.models ?? const [];
     _configSub = widget.wsService.configStream.listen((data) {
       if (mounted && _connection == ws.ConnectionState.connected) {
         _loadTimeout?.cancel();
@@ -672,14 +673,13 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
     widget.wsService.sendGetConfig();
     widget.wsService.sendGetModels();
     _loadTimeout = Timer(const Duration(seconds: 8), () {
-      if (mounted) setState(() => _unavailable = true);
+      if (mounted && _config == null) setState(() => _unavailable = true);
     });
   }
 
   void _open(Widget screen) {
     Navigator.of(context).push(slideFadeRoute(screen)).then((_) {
       if (!mounted) return;
-      setState(() => _config = null);
       _refreshServerState();
     });
   }
@@ -701,11 +701,7 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
             Semantics(
               liveRegion: true,
               child: Text(
-                disconnected
-                    ? strings.disconnected
-                    : _unavailable
-                    ? strings.pcSettingsUnavailable
-                    : strings.loading,
+                disconnected ? strings.disconnected : strings.loading,
                 style: TextStyle(color: palette.textMuted),
               ),
             ),
@@ -3076,7 +3072,6 @@ class _CronEditScreenState extends State<_CronEditScreen> {
   late List<ws.OsiaModel> _models;
   Map<String, dynamic>? _selectedModel;
   ValueNotifier<ModelSelectorState>? _modelSelectorNotifier;
-  Timer? _modelLoadTimeout;
   StreamSubscription<ws.OsiaMessage>? _modelSub;
 
   // ── Linked conversation (WOR-24) ──
@@ -3093,7 +3088,9 @@ class _CronEditScreenState extends State<_CronEditScreen> {
   @override
   void initState() {
     super.initState();
-    _models = List<ws.OsiaModel>.from(widget.models);
+    _models =
+        widget.wsService.latestModels?.models ??
+        List<ws.OsiaModel>.from(widget.models);
     final job = widget.initialJob;
     if (job != null) {
       _taskCtrl.text = (job['task'] ?? '').toString();
@@ -3131,10 +3128,7 @@ class _CronEditScreenState extends State<_CronEditScreen> {
         setState(() => _models = msg.models);
         final notifier = _modelSelectorNotifier;
         if (notifier != null) {
-          notifier.value = ModelSelectorState(
-            models: msg.models,
-            isLoading: false,
-          );
+          notifier.value = _modelPickerState();
         }
         if (widget.initialJob == null &&
             _selectedModel == null &&
@@ -3154,6 +3148,7 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       if (mounted) setState(() => _conversations = msg.conversations);
     });
     _connSub = widget.wsService.connectionStream.listen((state) {
+      if (mounted) _modelSelectorNotifier?.value = _modelPickerState();
       if (state == ws.ConnectionState.connected) {
         _refreshServerState();
       }
@@ -3163,7 +3158,6 @@ class _CronEditScreenState extends State<_CronEditScreen> {
 
   @override
   void dispose() {
-    _modelLoadTimeout?.cancel();
     final notifier = _modelSelectorNotifier;
     _modelSelectorNotifier = null;
     notifier?.dispose();
@@ -3216,24 +3210,18 @@ class _CronEditScreenState extends State<_CronEditScreen> {
     }
   }
 
+  ModelSelectorState _modelPickerState() => ModelSelectorState.fromConnection(
+    widget.wsService,
+    _models,
+    OsiaL10n.of(context).modelsLoadFailed,
+  );
+
   Future<void> _pickModel() async {
     final strings = OsiaL10n.of(context);
-    final notifier = ValueNotifier<ModelSelectorState>(
-      ModelSelectorState(models: _models, isLoading: _models.isEmpty),
-    );
+    final notifier = ValueNotifier<ModelSelectorState>(_modelPickerState());
     _modelSelectorNotifier = notifier;
-    _modelLoadTimeout?.cancel();
     if (_models.isEmpty) {
       widget.wsService.sendGetModels();
-      _modelLoadTimeout = Timer(const Duration(seconds: 5), () {
-        if (_modelSelectorNotifier != notifier) return;
-        if (notifier.value.models.isNotEmpty) return;
-        notifier.value = ModelSelectorState(
-          models: const [],
-          isLoading: false,
-          errorMessage: strings.modelsLoadFailed,
-        );
-      });
     }
     try {
       final currentId = (_selectedModel?['id'] ?? '').toString();
@@ -3254,8 +3242,6 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       }
       if (mounted) setState(() => _selectedModel = meta);
     } finally {
-      _modelLoadTimeout?.cancel();
-      _modelLoadTimeout = null;
       if (_modelSelectorNotifier == notifier) {
         _modelSelectorNotifier = null;
         notifier.dispose();
@@ -3832,7 +3818,9 @@ class _HierarchyScreenState extends State<_HierarchyScreen> {
     _heavy = List<String>.from(widget.config.heavyChain);
     _medium = List<String>.from(widget.config.mediumChain);
     _enabled = widget.config.aiHierarchyEnabled;
-    _models = List<ws.OsiaModel>.from(widget.models);
+    _models =
+        widget.wsService.latestModels?.models ??
+        List<ws.OsiaModel>.from(widget.models);
     _msgSub = widget.wsService.messageStream.listen((msg) {
       if (msg is ws.ModelsListMessage && mounted) {
         setState(() => _models = msg.models);

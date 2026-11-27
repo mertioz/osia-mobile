@@ -124,6 +124,37 @@ void main() {
     expect(service.committedTransportState, CommittedTransportState.relayOsia);
   });
 
+  test(
+    'a signaling-only Worker cannot become the application transport',
+    () async {
+      final peer = await _LocalRelayPeer.start(
+        token: token,
+        standbyReady: true,
+        autoCommitRelay: true,
+        applicationRelay: false,
+      );
+      addTearDown(peer.close);
+      final config = await _mobileConfig(peer.endpoint, token, 103);
+      final service = WebSocketService(
+        ip: '127.0.0.1',
+        token: token,
+        autoReconnect: false,
+        resolveRelay: () async => config,
+        lanDirectV1: true,
+        webRtcDirectV1: false,
+      );
+      addTearDown(service.dispose);
+      await service.ensureConnected(reason: 'direct_only_policy');
+      expect(peer.mobileReadySeen.isCompleted, isTrue);
+      expect(peer.relayCommitCount, 0);
+      expect(service.state, ConnectionState.disconnected);
+      expect(
+        service.committedTransportState,
+        isNot(CommittedTransportState.relayOsia),
+      );
+    },
+  );
+
   test('app frame before E2E ready fails locally without plaintext', () async {
     final peer = await _LocalRelayPeer.start(token: token, holdHandshake: true);
     addTearDown(peer.close);
@@ -848,6 +879,7 @@ class _LocalRelayPeer {
     required this.terminalErrorConnections,
     required this.standbyReady,
     required this.autoCommitRelay,
+    required this.applicationRelay,
   });
 
   final HttpServer _server;
@@ -858,6 +890,7 @@ class _LocalRelayPeer {
   final int terminalErrorConnections;
   final bool standbyReady;
   final bool autoCommitRelay;
+  final bool? applicationRelay;
   int relayCommitCount = 0;
   final List<WebSocket> _sockets = <WebSocket>[];
   final List<_PeerConnection> _connections = <_PeerConnection>[];
@@ -893,6 +926,7 @@ class _LocalRelayPeer {
     int terminalErrorConnections = 0,
     bool standbyReady = false,
     bool autoCommitRelay = false,
+    bool? applicationRelay,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final peer = _LocalRelayPeer._(
@@ -904,6 +938,7 @@ class _LocalRelayPeer {
       terminalErrorConnections: terminalErrorConnections,
       standbyReady: standbyReady,
       autoCommitRelay: autoCommitRelay,
+      applicationRelay: applicationRelay,
     );
     if (!holdHandshake) peer._handshakeGate.complete();
     peer._requests = server.listen(peer._handleRequest);
@@ -1004,6 +1039,8 @@ class _LocalRelayPeer {
         return;
       }
       _send(connection, 'PAIR_CONFIRM', <String, Object?>{
+        if (applicationRelay != null)
+          'application_relay_enabled': applicationRelay,
         'relay_protocol_version': 2,
         'identity_mode': 'role_authority',
         'max_frame_bytes': 65536,

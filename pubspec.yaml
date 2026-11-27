@@ -1,7 +1,7 @@
 name: osia_mobile
 description: "OSIA Mobile — companion app for the OSIA voice assistant."
 publish_to: 'none'
-version: 0.9.54+31
+version: 0.9.55+32
 
 environment:
   sdk: ^3.12.0

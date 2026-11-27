@@ -11,12 +11,22 @@ class _InitialSyncService extends ws.WebSocketService {
 
   int accountRequests = 0;
   int catalogueRequests = 0;
+  final List<String> initialReads = [];
 
   @override
-  void sendGetChatGptAccount() => accountRequests++;
+  void sendGetChatGptAccount() {
+    accountRequests++;
+    initialReads.add('account');
+  }
 
   @override
-  void sendGetModels() => catalogueRequests++;
+  void sendGetModels() {
+    catalogueRequests++;
+    initialReads.add('models');
+  }
+
+  @override
+  void sendGetConfig() => initialReads.add('config');
 }
 
 void main() {
@@ -29,7 +39,35 @@ void main() {
       service.handleIncomingFrameForTest({'type': 'status', 'content': 'done'});
       expect(service.accountRequests, 1);
       expect(service.catalogueRequests, 1);
+      expect(service.initialReads, ['models', 'config', 'account']);
     });
+
+    test(
+      'settings opened after receipt reuse the current PC snapshot',
+      () async {
+        final service = _InitialSyncService();
+        addTearDown(service.dispose);
+        service.handleIncomingFrameForTest({
+          'type': 'config',
+          'config': {'time_format': '12h'},
+        });
+        final stream = service.configStream;
+        final first = stream.take(2).toList();
+        expect((await stream.first).settings['time_format'], '12h');
+        service.handleIncomingFrameForTest({
+          'type': 'config',
+          'config': {'time_format': '24h'},
+        });
+        expect((await first).map((s) => s.settings['time_format']), [
+          '12h',
+          '24h',
+        ]);
+        expect(
+          (await service.configStream.first).settings['time_format'],
+          '24h',
+        );
+      },
+    );
 
     test(
       'deduplicates providers/models and drops malformed empty entries',
