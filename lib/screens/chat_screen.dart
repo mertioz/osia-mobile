@@ -177,6 +177,7 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription? _convStreamSub;
   StreamSubscription? _connSub;
   StreamSubscription? _errSub;
+  StreamSubscription<String>? _folderToggleSub;
   StreamSubscription? _relayTransferSub;
   StreamSubscription? _executionTraceSub;
   StreamSubscription? _newChatSub;
@@ -258,6 +259,13 @@ class _ChatScreenState extends State<ChatScreen> {
   // Conversations
   List<ws.Conversation> _conversations = [];
   List<ws.ConversationFolder> _conversationFolders = [];
+  final _pendingFolderToggles =
+      <String, ({String operationId, bool collapsed})>{};
+  List<ws.Conversation>? _drawerConversationSource;
+  List<ws.ConversationFolder>? _drawerFolderSource;
+  Locale? _drawerLocale;
+  List<_ConversationDrawerEntry> _drawerEntries = const [];
+  Map<Key, int> _drawerIndices = const {};
   int _conversationFolderSnapshotRevision = -1;
   String? _projectCreateOperationId;
   String? _projectCreateName;
@@ -542,6 +550,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
     _connSub = _wsService.connectionStream.listen((state) {
       if (state != ws.ConnectionState.connected) {
+        _pendingFolderToggles.clear();
+        _drawerFolderSource = null;
         _attachmentCancellation?.cancel();
         for (final deletion in _pendingConversationDeletions.values) {
           deletion.awaitingCanonicalSnapshot = true;
@@ -679,6 +689,20 @@ class _ChatScreenState extends State<ChatScreen> {
       _onCronNotification,
     );
 
+    _folderToggleSub = _wsService.folderToggleRejected.listen((operationId) {
+      if (!mounted ||
+          !_pendingFolderToggles.values.any(
+            (item) => item.operationId == operationId,
+          )) {
+        return;
+      }
+      setState(() {
+        _pendingFolderToggles.removeWhere(
+          (_, item) => item.operationId == operationId,
+        );
+        _drawerFolderSource = null;
+      });
+    });
     _errSub = _wsService.errorStream.listen((err) {
       if (mounted) {
         setState(() {
@@ -1167,7 +1191,23 @@ class _ChatScreenState extends State<ChatScreen> {
           snapshotRevision: snapshotRevision,
           stale: staleSnapshot,
         );
-        if (staleSnapshot) break;
+        final matchedToggle = _pendingFolderToggles.values.any(
+          (item) => item.operationId == operationId,
+        );
+        if (matchedToggle) {
+          _pendingFolderToggles.removeWhere(
+            (_, item) => item.operationId == operationId,
+          );
+          _drawerFolderSource = null;
+        }
+        if (staleSnapshot) {
+          if (matchedToggle) setState(() {});
+          break;
+        }
+        if (_pendingFolderToggles.isNotEmpty) {
+          final existing = folders.map((folder) => folder.id).toSet();
+          _pendingFolderToggles.removeWhere((id, _) => !existing.contains(id));
+        }
         _conversationFolderSnapshotRevision = snapshotRevision;
         final projectedConversations = _reconcileConversationSnapshot(
           conversations,
@@ -6155,6 +6195,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _convStreamSub?.cancel();
     _connSub?.cancel();
     _errSub?.cancel();
+    _folderToggleSub?.cancel();
     _relayTransferSub?.cancel();
     _executionTraceSub?.cancel();
     _newChatSub?.cancel();
@@ -6718,11 +6759,21 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildConversationDrawerList(OsiaPalette palette) {
-    final entries = _buildConversationDrawerEntries();
-    final indexByKey = <Key, int>{
-      for (var index = 0; index < entries.length; index++)
-        entries[index].key: index,
-    };
+    final locale = Localizations.localeOf(context);
+    if (!identical(_drawerConversationSource, _conversations) ||
+        !identical(_drawerFolderSource, _conversationFolders) ||
+        _drawerLocale != locale) {
+      _drawerEntries = _buildConversationDrawerEntries();
+      _drawerIndices = {
+        for (var i = 0; i < _drawerEntries.length; i++)
+          _drawerEntries[i].key: i,
+      };
+      _drawerConversationSource = _conversations;
+      _drawerFolderSource = _conversationFolders;
+      _drawerLocale = locale;
+    }
+    final entries = _drawerEntries;
+    final indexByKey = _drawerIndices;
     return ListView.builder(
       key: const PageStorageKey<String>('conversation-drawer-list'),
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
@@ -6736,7 +6787,6 @@ class _ChatScreenState extends State<ChatScreen> {
   List<_ConversationDrawerEntry> _buildConversationDrawerEntries() {
     final strings = OsiaL10n.of(context);
     final entries = <_ConversationDrawerEntry>[];
-    var staggerIndex = 0;
     final membersByFolder = <String, List<ws.Conversation>>{
       for (final folder in _conversationFolders) folder.id: <ws.Conversation>[],
     };
@@ -6760,18 +6810,13 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final folder in _conversationFolders) {
       final members = membersByFolder[folder.id] ?? const <ws.Conversation>[];
       entries.add(
-        _ConversationDrawerEntry.folder(
-          folder: folder,
-          count: members.length,
-          staggerIndex: staggerIndex++,
-        ),
+        _ConversationDrawerEntry.folder(folder: folder, count: members.length),
       );
-      if (!folder.collapsed) {
+      if (!(_pendingFolderToggles[folder.id]?.collapsed ?? folder.collapsed)) {
         for (final conversation in members) {
           entries.add(
             _ConversationDrawerEntry.conversation(
               conversation: conversation,
-              staggerIndex: staggerIndex++,
               indented: true,
             ),
           );
@@ -6790,7 +6835,6 @@ class _ChatScreenState extends State<ChatScreen> {
       entries.add(
         _ConversationDrawerEntry.conversation(
           conversation: conversation,
-          staggerIndex: staggerIndex++,
           indented: false,
         ),
       );
@@ -6820,9 +6864,8 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ),
       ),
-      _ConversationDrawerEntryKind.folder => StaggeredAppear(
+      _ConversationDrawerEntryKind.folder => KeyedSubtree(
         key: entry.key,
-        index: entry.staggerIndex,
         child: _buildConversationFolderTile(
           entry.folder!,
           entry.count,
@@ -6832,11 +6875,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _ConversationDrawerEntryKind.conversation => Padding(
         key: entry.key,
         padding: EdgeInsets.only(left: entry.indented ? 14 : 0),
-        child: StaggeredAppear(
-          key: ValueKey<String>('stagger_${entry.conversation!.id}'),
-          index: entry.staggerIndex,
-          child: _buildConversationTile(entry.conversation!, palette),
-        ),
+        child: _buildConversationTile(entry.conversation!, palette),
       ),
     };
   }
@@ -6846,6 +6885,8 @@ class _ChatScreenState extends State<ChatScreen> {
     int count,
     OsiaPalette palette,
   ) {
+    final collapsed =
+        _pendingFolderToggles[folder.id]?.collapsed ?? folder.collapsed;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
       child: Material(
@@ -6853,10 +6894,24 @@ class _ChatScreenState extends State<ChatScreen> {
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => _wsService.sendConversationFolderCollapsed(
-            folder.id,
-            !folder.collapsed,
-          ),
+          onTap: () {
+            if (_connState != ws.ConnectionState.connected) return;
+            final next =
+                !(_pendingFolderToggles[folder.id]?.collapsed ??
+                    folder.collapsed);
+            final op = _wsService.sendConversationFolderCollapsed(
+              folder.id,
+              next,
+            );
+            if (op.isEmpty) return;
+            setState(() {
+              _pendingFolderToggles[folder.id] = (
+                operationId: op,
+                collapsed: next,
+              );
+              _drawerFolderSource = null;
+            });
+          },
           onLongPress: () => _showConversationFolderActions(folder),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -6867,7 +6922,7 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Row(
               children: [
                 Icon(
-                  folder.collapsed
+                  collapsed
                       ? Icons.chevron_right_rounded
                       : Icons.expand_more_rounded,
                   color: palette.accent,
@@ -7212,7 +7267,6 @@ class _ConversationDrawerEntry {
   final ws.ConversationFolder? folder;
   final ws.Conversation? conversation;
   final int count;
-  final int staggerIndex;
   final bool indented;
 
   const _ConversationDrawerEntry.section({
@@ -7222,13 +7276,11 @@ class _ConversationDrawerEntry {
        folder = null,
        conversation = null,
        count = 0,
-       staggerIndex = 0,
        indented = false;
 
   _ConversationDrawerEntry.folder({
     required ws.ConversationFolder folder,
     required this.count,
-    required this.staggerIndex,
   }) : kind = _ConversationDrawerEntryKind.folder,
        id = folder.id,
        label = null,
@@ -7238,7 +7290,6 @@ class _ConversationDrawerEntry {
 
   _ConversationDrawerEntry.conversation({
     required ws.Conversation conversation,
-    required this.staggerIndex,
     required this.indented,
   }) : kind = _ConversationDrawerEntryKind.conversation,
        id = conversation.id,

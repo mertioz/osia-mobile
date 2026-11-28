@@ -2268,6 +2268,8 @@ class WebSocketService {
 
   final StreamController<String> _errorCtrl =
       StreamController<String>.broadcast();
+  final _folderToggleRejected = StreamController<String>.broadcast();
+  Stream<String> get folderToggleRejected => _folderToggleRejected.stream;
 
   final StreamController<RelayTransferEvent> _relayTransferCtrl =
       StreamController<RelayTransferEvent>.broadcast();
@@ -4502,13 +4504,13 @@ class WebSocketService {
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'set_conversation_folder_state',
       'folder_id': folderId,
       'collapsed': collapsed,
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendConversationFolderContextPolicy(
@@ -4966,6 +4968,7 @@ class WebSocketService {
     _connectionCtrl.close();
     _messageCtrl.close();
     _errorCtrl.close();
+    _folderToggleRejected.close();
     _relayTransferCtrl.close();
     _committedTransportCtrl.close();
     _executionTraceCtrl.close();
@@ -8115,6 +8118,12 @@ class WebSocketService {
           }
         case 'chat_status':
           _handleChatStatus(json);
+        case 'conversation_folder_mutated':
+          if (json['mutation'] == 'set_conversation_folder_state' &&
+              json['success'] == false &&
+              json['operation_id'] is String) {
+            _folderToggleRejected.add(json['operation_id'] as String);
+          }
         case 'conversations':
           final raw = json['items'] ?? json['conversations'];
           if (raw is List) {

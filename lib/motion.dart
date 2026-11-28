@@ -18,20 +18,20 @@ import 'package:flutter/material.dart';
 /// read meaningfully and a future retune stays centralized.
 abstract final class MotionDurations {
   /// Press-down feedback — under the ~100ms "instant" perceptual threshold.
-  static const Duration tap = Duration(milliseconds: 90);
+  static const Duration tap = Duration(milliseconds: 65);
 
   /// Quick taps, press spring-back, small implicit tweaks.
-  static const Duration fast = Duration(milliseconds: 150);
+  static const Duration fast = Duration(milliseconds: 110);
 
   /// The app's default in-content transition: switchers, sizes, highlights,
   /// the input bar's implicit animations.
   static const Duration medium = Duration(milliseconds: 240);
 
   /// Page / route forward transition.
-  static const Duration route = Duration(milliseconds: 280);
+  static const Duration route = Duration(milliseconds: 170);
 
   /// Page / route reverse (pop) — a touch quicker than forward.
-  static const Duration routeReverse = Duration(milliseconds: 220);
+  static const Duration routeReverse = Duration(milliseconds: 130);
 
   /// First-paint screen entrance (the connection screen hero).
   static const Duration entrance = Duration(milliseconds: 400);

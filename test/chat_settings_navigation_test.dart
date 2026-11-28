@@ -129,6 +129,17 @@ class _StableWebSocketService extends ws.WebSocketService {
   final List<String> deleteOperationIds = <String>[];
   final List<(int, String)> bulkDeleteRequests = <(int, String)>[];
   final List<String> chatStatusRequests = <String>[];
+  final folderToggles = <(String, bool)>[];
+  @override
+  String sendConversationFolderCollapsed(
+    String folderId,
+    bool collapsed, {
+    String? operationId,
+  }) {
+    folderToggles.add((folderId, collapsed));
+    return 'toggle-${folderToggles.length}';
+  }
+
   int controlRequests = 0;
 
   @override
@@ -971,6 +982,59 @@ void main() {
     expect(find.byKey(const ValueKey('conv_conv-nav')), findsOneWidget);
     await _disposeChatHarness(tester, harness);
   });
+
+  testWidgets(
+    'project rows respond on the next frame and reconcile delayed PC replies',
+    (tester) async {
+      final harness = await _pumpChat(tester);
+      void snapshot(bool collapsed, int revision, String operationId) {
+        _emitConversationList(
+          harness.service,
+          [('chat', 'Visible discussion')],
+          revision: revision,
+          operationId: operationId,
+          folders: [
+            {
+              'id': 'stage',
+              'name': 'Stage',
+              'collapsed': collapsed,
+              'order': 0,
+            },
+          ],
+          folderIds: {'chat': 'stage'},
+        );
+      }
+
+      snapshot(true, 2, 'initial');
+      await tester.pump();
+      await _openDrawerWithoutPointer(tester);
+      final project = find.text('Stage');
+      final chat = find.text('Visible discussion');
+      expect(chat, findsNothing);
+      await tester.tap(project);
+      await tester.pump();
+      expect(chat, findsOneWidget);
+      await tester.tap(project);
+      await tester.pump();
+      expect(chat, findsNothing);
+      snapshot(false, 3, 'toggle-1');
+      await tester.pump();
+      expect(chat, findsNothing);
+      harness.service.handleIncomingFrameForTest({
+        'type': 'conversation_folder_mutated',
+        'mutation': 'set_conversation_folder_state',
+        'operation_id': 'toggle-2',
+        'success': false,
+      });
+      await tester.pump();
+      expect(chat, findsOneWidget);
+      expect(harness.service.folderToggles, [
+        ('stage', false),
+        ('stage', true),
+      ]);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
 
   testWidgets('conversation drawer lazily builds a long canonical list', (
     tester,
