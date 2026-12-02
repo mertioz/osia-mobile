@@ -22,7 +22,8 @@ Future<void> main() async {
   GoogleFonts.config.allowRuntimeFetching = false;
   LicenseRegistry.addLicense(() async* {
     final license = await rootBundle.loadString('LICENSE');
-    yield LicenseEntryWithLineBreaks(const ['OSIA'], license);
+    final notices = await rootBundle.loadString('NOTICE');
+    yield LicenseEntryWithLineBreaks(const ['OSIA'], '$license\n\n$notices');
   });
   LicenseRegistry.addLicense(() async* {
     final license = await rootBundle.loadString('assets/fonts/OFL.txt');

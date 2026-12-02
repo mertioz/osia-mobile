@@ -92,5 +92,5 @@ or STUN URL manually.
 ## License
 
 Original OSIA Mobile code, documentation, logo and visual assets use the
-[MIT License](LICENSE), which permits commercial reuse. See [LICENSING.md](LICENSING.md)
+[Apache License, Version 2.0](LICENSE), which permits commercial reuse. See [LICENSING.md](LICENSING.md)
 and [third-party notices](THIRD_PARTY_NOTICES.md) for fonts, Flutter templates and libraries.
