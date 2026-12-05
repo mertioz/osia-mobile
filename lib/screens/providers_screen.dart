@@ -755,6 +755,8 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
               wsService: widget.wsService,
               jobs: config.cronJobs,
               jobsRevision: config.cronJobsRevision,
+              runWindowSupported:
+                  config.settings['cron_run_window_supported'] == true,
               timeFormat: _timeFormat,
               models: _models,
               currentModel:
@@ -2742,6 +2744,7 @@ class _CronScreen extends StatefulWidget {
   final ws.WebSocketService wsService;
   final List<Map<String, dynamic>> jobs;
   final String? jobsRevision;
+  final bool runWindowSupported;
   // Current time format ('12h'/'24h'), resolved by the parent. Display-only:
   // the schedule strings saved to the PC stay canonical 24h.
   final String timeFormat;
@@ -2752,6 +2755,7 @@ class _CronScreen extends StatefulWidget {
     required this.wsService,
     required this.jobs,
     required this.jobsRevision,
+    required this.runWindowSupported,
     required this.timeFormat,
     required this.models,
     required this.currentModel,
@@ -2764,6 +2768,7 @@ class _CronScreen extends StatefulWidget {
 
 class _CronScreenState extends State<_CronScreen> {
   late List<Map<String, dynamic>> _jobs;
+  late bool _runWindowSupported;
   final _pendingStops = <String>{};
   String? _jobsRevision;
   StreamSubscription<ws.ConfigData>? _configSub;
@@ -2775,6 +2780,7 @@ class _CronScreenState extends State<_CronScreen> {
     // Deep-ish copy so edits don't mutate the parent's snapshot in place.
     _jobs = widget.jobs.map((j) => Map<String, dynamic>.from(j)).toList();
     _jobsRevision = widget.jobsRevision;
+    _runWindowSupported = widget.runWindowSupported;
     _configSub = widget.wsService.configStream.listen((cfg) {
       if (!mounted) return;
       final receipt = cfg.settings['cron_cancel_result'];
@@ -2785,6 +2791,7 @@ class _CronScreenState extends State<_CronScreen> {
       setState(() {
         _jobs = cfg.cronJobs.map((j) => Map<String, dynamic>.from(j)).toList();
         _jobsRevision = cfg.cronJobsRevision;
+        _runWindowSupported = cfg.settings['cron_run_window_supported'] == true;
         if (receipt is Map) _pendingStops.remove(receipt['occurrence_id']);
         _pendingStops.retainAll(
           _jobs.map((j) => j['active_occurrence_id']).whereType<String>(),
@@ -2859,11 +2866,13 @@ class _CronScreenState extends State<_CronScreen> {
   Future<void> _edit({int? index}) async {
     final existing = index != null ? _jobs[index] : null;
     final editRevision = _jobsRevision;
+    final editWindowSupported = _runWindowSupported;
     final result = await Navigator.of(context).push<Map<String, dynamic>>(
       slideFadeRoute(
         _CronEditScreen(
           initialJob: existing,
           timeFormat: widget.timeFormat,
+          runWindowSupported: editWindowSupported,
           wsService: widget.wsService,
           models: widget.models,
           currentModel: widget.currentModel,
@@ -2873,6 +2882,7 @@ class _CronScreenState extends State<_CronScreen> {
     );
     if (result == null || !mounted) return;
     if (editRevision != _jobsRevision ||
+        editWindowSupported != _runWindowSupported ||
         (index != null &&
             (index >= _jobs.length || _jobs[index]['id'] != existing?['id']))) {
       _showCronConflict();
@@ -3034,6 +3044,17 @@ class _CronRow extends StatelessWidget {
                       _cronSummary(schedule, strings, timeFormat),
                       style: TextStyle(fontSize: 12, color: palette.accent),
                     ),
+                    if (job['run_window'] case {
+                      'start': final String start,
+                      'end': final String end,
+                    })
+                      Text(
+                        '${strings.cronRunWindow} · ${_formatCronTime(start, timeFormat)} – ${_formatCronTime(end, timeFormat)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: palette.textMuted,
+                        ),
+                      ),
                     const SizedBox(height: 2),
                     Text(
                       '${strings.model}: $modelLabel',
@@ -3197,6 +3218,7 @@ class _CronEditScreen extends StatefulWidget {
   final Map<String, dynamic>? initialJob;
   // Display-only time format ('12h'/'24h'); the picker still stores 24h.
   final String timeFormat;
+  final bool runWindowSupported;
   // Live connection — used to fetch the conversation list for the "linked
   // conversation" picker (WOR-24). Read-only here; no writes happen until save.
   final ws.WebSocketService wsService;
@@ -3206,6 +3228,7 @@ class _CronEditScreen extends StatefulWidget {
   const _CronEditScreen({
     this.initialJob,
     required this.timeFormat,
+    required this.runWindowSupported,
     required this.wsService,
     required this.models,
     required this.currentModel,
@@ -3225,6 +3248,9 @@ class _CronEditScreenState extends State<_CronEditScreen> {
   TimeOfDay? _dailyTime;
   DateTime? _onceDate;
   TimeOfDay? _onceTime;
+  bool _limitStartHours = false;
+  TimeOfDay _windowStart = const TimeOfDay(hour: 9, minute: 0);
+  TimeOfDay _windowEnd = const TimeOfDay(hour: 18, minute: 0);
   // Carried through unchanged (the row toggle owns the on/off state).
   bool _enabled = true;
   late List<ws.OsiaModel> _models;
@@ -3256,6 +3282,18 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       _titleCtrl.text = (job['title'] ?? '').toString();
       _enabled = job['enabled'] == true;
       _selectedModel = _cronModelFromRaw(job['model']);
+      if (job['run_window'] case {
+        'start': final String start,
+        'end': final String end,
+      }) {
+        final startTime = _parseCronWindowTime(start);
+        final endTime = _parseCronWindowTime(end);
+        if (startTime != null && endTime != null && startTime != endTime) {
+          _limitStartHours = true;
+          _windowStart = startTime;
+          _windowEnd = endTime;
+        }
+      }
       // Pre-fill the linked conversation (null/empty → "new conversation").
       final cid = job['conversation_id'];
       if (cid is String && cid.isNotEmpty) _conversationId = cid;
@@ -3374,6 +3412,27 @@ class _CronEditScreenState extends State<_CronEditScreen> {
     }
   }
 
+  Future<void> _pickWindowTime({required bool start}) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: start ? _windowStart : _windowEnd,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(alwaysUse24HourFormat: widget.timeFormat != '12h'),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (start) {
+        _windowStart = picked;
+      } else {
+        _windowEnd = picked;
+      }
+    });
+  }
+
   ModelSelectorState _modelPickerState() => ModelSelectorState.fromConnection(
     widget.wsService,
     _models,
@@ -3469,6 +3528,14 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       ).showSnackBar(SnackBar(content: Text(strings.cronInvalid)));
       return;
     }
+    if (widget.runWindowSupported &&
+        _limitStartHours &&
+        _windowStart == _windowEnd) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(strings.cronRunWindowInvalid)));
+      return;
+    }
     final job = buildCronJobForSettingsSave(
       // Preserve any other server-side fields; conversation_id below overrides
       // the preserved value with the user's current selection (WOR-24).
@@ -3483,6 +3550,11 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       clearModel: _modelChosen && _selectedModel == null,
       title: _instructionRedacted ? null : _titleCtrl.text.trim(),
     );
+    if (widget.runWindowSupported) {
+      job['run_window'] = _limitStartHours
+          ? {'start': _hmOfDay(_windowStart), 'end': _hmOfDay(_windowEnd)}
+          : null;
+    }
     Navigator.of(context).pop(job);
   }
 
@@ -3551,6 +3623,51 @@ class _CronEditScreenState extends State<_CronEditScreen> {
                 ..._buildRepeat(palette, strings)
               else
                 ..._buildOnce(palette, strings),
+              if (widget.runWindowSupported) ...[
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(strings.cronRunWindow),
+                  subtitle: _limitStartHours
+                      ? Text(strings.cronRunWindowHelp)
+                      : null,
+                  value: _limitStartHours,
+                  onChanged: (value) =>
+                      setState(() => _limitStartHours = value),
+                ),
+                if (_limitStartHours) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _PickerButton(
+                          icon: Icons.access_time_rounded,
+                          label: strings.cronRunWindowStart,
+                          value: _formatCronTime(
+                            _hmOfDay(_windowStart),
+                            widget.timeFormat,
+                          ),
+                          palette: palette,
+                          onTap: () => _pickWindowTime(start: true),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _PickerButton(
+                          icon: Icons.access_time_rounded,
+                          label: strings.cronRunWindowEnd,
+                          value: _formatCronTime(
+                            _hmOfDay(_windowEnd),
+                            widget.timeFormat,
+                          ),
+                          palette: palette,
+                          onTap: () => _pickWindowTime(start: false),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
               const SizedBox(height: 24),
               _buildModelField(palette, strings),
               SwitchListTile(
@@ -3985,6 +4102,12 @@ String _d4(int n) => n.toString().padLeft(4, '0');
 String _hm(int h, int m) => '${_d2(h)}:${_d2(m)}';
 String _hmOfDay(TimeOfDay t) => _hm(t.hour, t.minute);
 String _dateStr(DateTime d) => '${_d4(d.year)}-${_d2(d.month)}-${_d2(d.day)}';
+
+TimeOfDay? _parseCronWindowTime(String value) {
+  final match = RegExp(r'^([01][0-9]|2[0-3]):([0-5][0-9])$').firstMatch(value);
+  if (match == null) return null;
+  return TimeOfDay(hour: int.parse(match[1]!), minute: int.parse(match[2]!));
+}
 
 /// Render a canonical 24h `HH:MM` cron time for display in the user's chosen
 /// format. With [timeFormat] '12h' converts to `h:MM AM/PM`; for any other

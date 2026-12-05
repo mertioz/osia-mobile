@@ -39,6 +39,7 @@ class _CronSocket extends ws.WebSocketService {
     String revision,
     List<Map<String, dynamic>> jobs, {
     bool conflict = false,
+    bool runWindowSupported = false,
   }) {
     handleIncomingFrameForTest({
       'type': 'config',
@@ -46,6 +47,7 @@ class _CronSocket extends ws.WebSocketService {
         'cron_jobs': jobs,
         'cron_jobs_revision': revision,
         if (conflict) 'cron_jobs_conflict': true,
+        if (runWindowSupported) 'cron_run_window_supported': true,
       },
     });
   }
@@ -154,6 +156,63 @@ void main() {
       await tester.pumpAndSettle();
       await openEditor();
       expect(find.textContaining('GPT 6.2 Codex'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a paired window is projected, saved and cleared with the PC revision',
+    (tester) async {
+      final service = await _openCron(tester);
+      const window = {'start': '22:00', 'end': '03:00'};
+      final record = {..._original, 'run_window': window};
+      service.emitConfig('revision-2', [record], runWindowSupported: true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('22:00 – 03:00'), findsOneWidget);
+
+      Future<void> openEditor() async {
+        await tester.tap(find.text('Original task'));
+        await tester.pump();
+        service.handleIncomingFrameForTest({
+          'type': 'conversations_list',
+          'conversations': [],
+        });
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> save() async {
+        final button = find.text(osiaStringsEn.save);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await openEditor();
+      final toggle = find.widgetWithText(
+        SwitchListTile,
+        osiaStringsEn.cronRunWindow,
+      );
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      await save();
+      expect(
+        service.writes.single['expected_cron_jobs_revision'],
+        'revision-2',
+      );
+      expect(
+        (service.writes.single['value'] as List).single['run_window'],
+        window,
+      );
+
+      service.emitConfig('revision-3', [record], runWindowSupported: true);
+      await tester.pumpAndSettle();
+      await openEditor();
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await save();
+      final removed = (service.writes.last['value'] as List).single as Map;
+      expect(removed, containsPair('run_window', null));
+      expect(service.writes.last['expected_cron_jobs_revision'], 'revision-3');
       await tester.pumpWidget(const SizedBox());
     },
   );

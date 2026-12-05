@@ -281,6 +281,11 @@ class OsiaStrings {
   final String cronTime;
   final String cronInvalid;
   final String cronJobsConflict;
+  final String cronRunWindow;
+  final String cronRunWindowHelp;
+  final String cronRunWindowStart;
+  final String cronRunWindowEnd;
+  final String cronRunWindowInvalid;
   final String cronModelDefault;
   final String cronModelInvalid;
   final String cronEveryMinutesTemplate; // {n}
@@ -674,6 +679,11 @@ class OsiaStrings {
     required this.cronTime,
     required this.cronInvalid,
     required this.cronJobsConflict,
+    required this.cronRunWindow,
+    required this.cronRunWindowHelp,
+    required this.cronRunWindowStart,
+    required this.cronRunWindowEnd,
+    required this.cronRunWindowInvalid,
     required this.cronModelDefault,
     required this.cronModelInvalid,
     required this.cronEveryMinutesTemplate,
@@ -2434,6 +2444,12 @@ const OsiaStrings osiaStringsEn = OsiaStrings(
   cronInvalid: 'Enter a task and a valid schedule.',
   cronJobsConflict:
       'Scheduled tasks changed on the PC. Check the list and try again.',
+  cronRunWindow: 'Start window',
+  cronRunWindowHelp:
+      'PC local time. If an occurrence is due outside these hours, it waits until the window opens.',
+  cronRunWindowStart: 'From',
+  cronRunWindowEnd: 'Until',
+  cronRunWindowInvalid: 'Choose different start and end times.',
   cronModelDefault: 'Default/current model',
   cronModelInvalid: 'Choose a valid model.',
   cronEveryMinutesTemplate: 'Every {n} min',
@@ -2854,6 +2870,12 @@ const OsiaStrings osiaStringsFr = OsiaStrings(
   cronInvalid: 'Saisissez une tâche et un horaire valide.',
   cronJobsConflict:
       'Les tâches planifiées ont changé sur le PC. Vérifiez la liste et réessayez.',
+  cronRunWindow: 'Plage de lancement',
+  cronRunWindowHelp:
+      'Heure locale du PC. Une tâche due en dehors de la plage attend sa prochaine ouverture.',
+  cronRunWindowStart: 'De',
+  cronRunWindowEnd: 'Jusqu’à',
+  cronRunWindowInvalid: 'Choisissez des heures de début et de fin différentes.',
   cronModelDefault: 'Modèle par défaut/actuel',
   cronModelInvalid: 'Choisissez un modèle valide.',
   cronEveryMinutesTemplate: 'Toutes les {n} min',
@@ -3252,6 +3274,11 @@ const OsiaStrings osiaStringsZh = OsiaStrings(
   cronTime: '时间',
   cronInvalid: '请输入任务和有效的计划。',
   cronJobsConflict: '电脑上的定时任务已更改。请检查列表后重试。',
+  cronRunWindow: '启动时段',
+  cronRunWindowHelp: '使用电脑本地时间。到期时若不在时段内，任务会等待下次开放。',
+  cronRunWindowStart: '开始',
+  cronRunWindowEnd: '结束',
+  cronRunWindowInvalid: '请选择不同的开始和结束时间。',
   cronModelDefault: '默认/当前模型',
   cronModelInvalid: '请选择有效模型。',
   cronEveryMinutesTemplate: '每 {n} 分钟',
@@ -3645,6 +3672,11 @@ const OsiaStrings osiaStringsJa = OsiaStrings(
   cronTime: '時刻',
   cronInvalid: 'タスクと有効なスケジュールを入力してください。',
   cronJobsConflict: 'PCのスケジュールタスクが変更されました。一覧を確認してから再試行してください。',
+  cronRunWindow: '開始時間帯',
+  cronRunWindowHelp: 'PC の現地時刻を使用します。時間帯外に期限が来たタスクは次の開始時刻まで待機します。',
+  cronRunWindowStart: '開始',
+  cronRunWindowEnd: '終了',
+  cronRunWindowInvalid: '開始と終了には異なる時刻を選択してください。',
   cronModelDefault: 'デフォルト/現在のモデル',
   cronModelInvalid: '有効なモデルを選択してください。',
   cronEveryMinutesTemplate: '{n} 分ごと',
@@ -4067,6 +4099,12 @@ const OsiaStrings osiaStringsDe = OsiaStrings(
   cronInvalid: 'Geben Sie eine Aufgabe und einen gültigen Zeitplan ein.',
   cronJobsConflict:
       'Die geplanten Aufgaben wurden am PC geändert. Prüfen Sie die Liste und versuchen Sie es erneut.',
+  cronRunWindow: 'Startzeitfenster',
+  cronRunWindowHelp:
+      'Es gilt die Ortszeit des PCs. Aufgaben außerhalb des Zeitfensters warten bis zum nächsten Beginn.',
+  cronRunWindowStart: 'Von',
+  cronRunWindowEnd: 'Bis',
+  cronRunWindowInvalid: 'Wählen Sie unterschiedliche Start- und Endzeiten.',
   cronModelDefault: 'Standard-/aktuelles Modell',
   cronModelInvalid: 'Wählen Sie ein gültiges Modell.',
   cronEveryMinutesTemplate: 'Alle {n} Min',
@@ -4492,6 +4530,12 @@ const OsiaStrings osiaStringsEs = OsiaStrings(
   cronInvalid: 'Introduce una tarea y un horario válido.',
   cronJobsConflict:
       'Las tareas programadas cambiaron en el PC. Revisa la lista e inténtalo de nuevo.',
+  cronRunWindow: 'Horario de inicio',
+  cronRunWindowHelp:
+      'Usa la hora local del PC. Las tareas previstas fuera del horario esperan hasta la siguiente apertura.',
+  cronRunWindowStart: 'Desde',
+  cronRunWindowEnd: 'Hasta',
+  cronRunWindowInvalid: 'Elige horas de inicio y fin diferentes.',
   cronModelDefault: 'Modelo predeterminado/actual',
   cronModelInvalid: 'Elige un modelo válido.',
   cronEveryMinutesTemplate: 'Cada {n} min',

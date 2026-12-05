@@ -10,7 +10,7 @@ void main() {
       expect(productVersion, '0.9.58');
       expect(
         File('pubspec.yaml').readAsStringSync(),
-        contains('version: $productVersion+35'),
+        contains('version: $productVersion+36'),
       );
       final aliases = historicalMobileVersions.values.toList();
       expect(aliases.toSet().length, aliases.length);
