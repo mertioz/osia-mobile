@@ -1,0 +1,48 @@
+name: Build OSIA Mobile for iOS 0.9.58
+
+on:
+  push:
+    branches: [codex/osia-0.9.58-ios-build]
+
+permissions:
+  contents: read
+
+jobs:
+  ios-arm64:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out the Mobile release source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 548821f5637b58a621b6dcf2eb9dfc0080d727d0
+          persist-credentials: false
+      - name: Prepare the release Flutter SDK
+        run: |
+          test "$(git rev-parse HEAD)" = '548821f5637b58a621b6dcf2eb9dfc0080d727d0'
+          git clone --quiet --depth 1 --branch 3.44.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/osia-flutter"
+          test "$(git -C "$RUNNER_TEMP/osia-flutter" rev-parse --short=10 HEAD)" = '924134a44c'
+          echo "$RUNNER_TEMP/osia-flutter/bin" >> "$GITHUB_PATH"
+      - name: Build the native iOS app for validation
+        run: |
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-pub --no-codesign
+          app=build/ios/iphoneos/Runner.app
+          plist="$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" = 'space.osia.app'
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = '0.9.58'
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = '36'
+          test "$(xcrun lipo -archs "$app/Runner")" = 'arm64'
+          dest="$RUNNER_TEMP/osia-ios-check"
+          mkdir "$dest"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$dest/OSIA-iOS-0.9.58-unsigned.zip"
+          (cd "$dest" && shasum -a 256 OSIA-iOS-0.9.58-unsigned.zip > OSIA-iOS-0.9.58-unsigned.zip.sha256)
+      - name: Save the unsigned validation archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OSIA-iOS-0.9.58-unsigned
+          path: ${{ runner.temp }}/osia-ios-check/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
