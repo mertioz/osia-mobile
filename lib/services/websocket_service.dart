@@ -3866,6 +3866,8 @@ class WebSocketService {
 
   /// Close the connection and stop reconnection attempts.
   void disconnect() {
+    _pendingScheduledStops.clear();
+    _scheduledStopsToRetry.clear();
     _failChatStatusRequests();
     _intentionalClose = true;
     lanDiscoveryService.stop();
@@ -4761,6 +4763,52 @@ class WebSocketService {
     _send({'type': 'get_config'});
   }
 
+  void sendGetDesktopGeneralSettings() {
+    _send({'type': 'get_config', 'include_desktop_general': true});
+  }
+
+  final _pendingScheduledStops = <String, String>{};
+  final _scheduledStopsToRetry = <String>{};
+
+  bool _sendScheduledStop(String taskId, String occurrenceId) {
+    return _send({
+      'type': 'cancel_scheduled_occurrence',
+      'task_id': taskId,
+      'occurrence_id': occurrenceId,
+    });
+  }
+
+  bool cancelScheduledOccurrence(String taskId, String occurrenceId) {
+    if (taskId.isEmpty || occurrenceId.isEmpty) return false;
+    if (_pendingScheduledStops[occurrenceId] == taskId) return true;
+    if (!_sendScheduledStop(taskId, occurrenceId)) return false;
+    _pendingScheduledStops[occurrenceId] = taskId;
+    return true;
+  }
+
+  void _reconcileScheduledStops(ConfigData data) {
+    if (_pendingScheduledStops.isEmpty || data.cronJobsRevision == '') return;
+    final reply = data.settings['cron_cancel_result'];
+    for (final entry in _pendingScheduledStops.entries.toList()) {
+      final stillRunning = data.cronJobs.any(
+        (job) =>
+            job['id'] == entry.value &&
+            job['active_occurrence_id'] == entry.key &&
+            job['cancel_requested'] != true,
+      );
+      if (!stillRunning ||
+          (reply is Map &&
+              reply['task_id'] == entry.value &&
+              reply['occurrence_id'] == entry.key)) {
+        _pendingScheduledStops.remove(entry.key);
+        _scheduledStopsToRetry.remove(entry.key);
+      } else if (_scheduledStopsToRetry.remove(entry.key) &&
+          !_sendScheduledStop(entry.value, entry.key)) {
+        _scheduledStopsToRetry.add(entry.key);
+      }
+    }
+  }
+
   /// Ask the PC for configured-status metadata through the legacy message
   /// type. The reply never contains credential values.
   void sendGetApiKeys() {
@@ -5572,6 +5620,9 @@ class WebSocketService {
   }
 
   void _setState(ConnectionState newState) {
+    if (newState != ConnectionState.connected) {
+      _scheduledStopsToRetry.addAll(_pendingScheduledStops.keys);
+    }
     if (newState != ConnectionState.connected) _failChatStatusRequests();
     if (_disposed || _connectionCtrl.isClosed) return;
     if (_state == newState) return;
@@ -8315,6 +8366,7 @@ class WebSocketService {
           if (cfg is Map) {
             final data = ConfigData.fromJson(cfg.cast<String, dynamic>());
             _latestConfig = data;
+            _reconcileScheduledStops(data);
             debugPrint(
               '[OSIA WS] config received: ${data.skills.length} skill(s), '
               '${data.cronJobs.length} cron job(s), '

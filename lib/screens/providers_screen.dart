@@ -590,6 +590,8 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
   final Stopwatch _loadLatency = Stopwatch();
   List<ws.OsiaModel> _models = const [];
   String? _timeFormatOverride;
+  bool? _desktopAutostart;
+  bool _requestedDesktopGeneral = false;
 
   StreamSubscription<ws.ConfigData>? _configSub;
   StreamSubscription<ws.OsiaMessage>? _msgSub;
@@ -611,7 +613,14 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
           _unavailable = false;
           _config = data;
           _timeFormatOverride = null;
+          final value = data.settings['desktop_autostart_enabled'];
+          if (value is bool) _desktopAutostart = value;
         });
+        if (!_requestedDesktopGeneral &&
+            data.settings['desktop_general_available'] == true) {
+          _requestedDesktopGeneral = true;
+          widget.wsService.sendGetDesktopGeneralSettings();
+        }
       }
     });
     _msgSub = widget.wsService.messageStream.listen((msg) {
@@ -626,6 +635,8 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
         _connection = state;
         _config = null;
         _timeFormatOverride = null;
+        _desktopAutostart = null;
+        _requestedDesktopGeneral = false;
         _unavailable = false;
       });
       if (state == ws.ConnectionState.connected) {
@@ -729,7 +740,7 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
       );
     }
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.showHeader)
@@ -746,8 +757,12 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
               jobsRevision: config.cronJobsRevision,
               timeFormat: _timeFormat,
               models: _models,
-              currentModel: (config.settings['selected_model'] ?? '')
-                  .toString(),
+              currentModel:
+                  config.settings['selected_model']?.toString() ??
+                  widget.wsService.latestModels?.current,
+              currentProvider:
+                  config.settings['selected_model_provider']?.toString() ??
+                  widget.wsService.latestModels?.currentProvider,
             ),
           ),
         ),
@@ -802,32 +817,87 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
         const SizedBox(height: 12),
         _OsiaCard(
           palette: palette,
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  strings.timeFormatLabel,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: palette.textPrimary,
+              _SectionLabel(label: strings.pcGeneralSettings, palette: palette),
+              for (final item in <(String, String)>[
+                (
+                  strings.language,
+                  switch (config.settings['language']) {
+                    final String code
+                        when osiaSupportedLanguages.contains(code) =>
+                      osiaStringsForCode(code).languageName,
+                    final String code => code,
+                    _ => '—',
+                  },
+                ),
+                (
+                  strings.appearance,
+                  switch (config.settings['ui_theme']) {
+                    final String theme => strings.themeName(theme),
+                    _ => '—',
+                  },
+                ),
+                (
+                  strings.pcShowCapsule,
+                  switch (config.settings['show_capsule']) {
+                    true => strings.settingEnabled,
+                    false => strings.settingDisabled,
+                    _ => '—',
+                  },
+                ),
+                (
+                  strings.pcStartAtLogin,
+                  switch (_desktopAutostart) {
+                    true => strings.settingEnabled,
+                    false => strings.settingDisabled,
+                    null => '—',
+                  },
+                ),
+              ])
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(item.$1),
+                  trailing: Text(
+                    item.$2,
+                    style: TextStyle(color: palette.textMuted),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              SizedBox(
-                width: 150,
-                child: _SegmentedToggle(
-                  labels: const ['24 h', '12 h'],
-                  index: _timeFormat == '12h' ? 1 : 0,
-                  palette: palette,
-                  onChanged: (i) => _setTimeFormat(i == 1 ? '12h' : '24h'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      strings.timeFormatLabel,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 150,
+                    child: _SegmentedToggle(
+                      labels: const ['24 h', '12 h'],
+                      index: _timeFormat == '12h' ? 1 : 0,
+                      palette: palette,
+                      onChanged: (i) => _setTimeFormat(i == 1 ? '12h' : '24h'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.hasBoundedHeight
+          ? SingleChildScrollView(primary: false, child: content)
+          : content,
     );
   }
 }
@@ -2677,6 +2747,7 @@ class _CronScreen extends StatefulWidget {
   final String timeFormat;
   final List<ws.OsiaModel> models;
   final String? currentModel;
+  final String? currentProvider;
   const _CronScreen({
     required this.wsService,
     required this.jobs,
@@ -2684,6 +2755,7 @@ class _CronScreen extends StatefulWidget {
     required this.timeFormat,
     required this.models,
     required this.currentModel,
+    required this.currentProvider,
   });
 
   @override
@@ -2692,6 +2764,7 @@ class _CronScreen extends StatefulWidget {
 
 class _CronScreenState extends State<_CronScreen> {
   late List<Map<String, dynamic>> _jobs;
+  final _pendingStops = <String>{};
   String? _jobsRevision;
   StreamSubscription<ws.ConfigData>? _configSub;
   StreamSubscription<ws.ConnectionState>? _connSub;
@@ -2704,15 +2777,26 @@ class _CronScreenState extends State<_CronScreen> {
     _jobsRevision = widget.jobsRevision;
     _configSub = widget.wsService.configStream.listen((cfg) {
       if (!mounted) return;
+      final receipt = cfg.settings['cron_cancel_result'];
+      final rejected =
+          receipt is Map &&
+          receipt['ok'] == false &&
+          _pendingStops.contains(receipt['occurrence_id']);
       setState(() {
         _jobs = cfg.cronJobs.map((j) => Map<String, dynamic>.from(j)).toList();
         _jobsRevision = cfg.cronJobsRevision;
+        if (receipt is Map) _pendingStops.remove(receipt['occurrence_id']);
+        _pendingStops.retainAll(
+          _jobs.map((j) => j['active_occurrence_id']).whereType<String>(),
+        );
       });
-      if (cfg.cronJobsConflict) _showCronConflict();
+      if (cfg.cronJobsConflict || rejected) _showCronConflict();
     });
     _connSub = widget.wsService.connectionStream.listen((state) {
       if (state == ws.ConnectionState.connected) {
         _refreshServerState();
+      } else if (mounted) {
+        setState(() => _pendingStops.clear());
       }
     });
     _recoverConnection();
@@ -2755,6 +2839,23 @@ class _CronScreenState extends State<_CronScreen> {
     _persist();
   }
 
+  void _stopOccurrence(Map<String, dynamic> job) {
+    final task = job['id'];
+    final occurrence = job['active_occurrence_id'];
+    if (task is! String ||
+        occurrence is! String ||
+        _pendingStops.contains(occurrence)) {
+      return;
+    }
+    if (widget.wsService.cancelScheduledOccurrence(task, occurrence)) {
+      setState(() => _pendingStops.add(occurrence));
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(OsiaL10n.of(context).disconnected)),
+      );
+    }
+  }
+
   Future<void> _edit({int? index}) async {
     final existing = index != null ? _jobs[index] : null;
     final editRevision = _jobsRevision;
@@ -2766,6 +2867,7 @@ class _CronScreenState extends State<_CronScreen> {
           wsService: widget.wsService,
           models: widget.models,
           currentModel: widget.currentModel,
+          currentProvider: widget.currentProvider,
         ),
       ),
     );
@@ -2824,6 +2926,12 @@ class _CronScreenState extends State<_CronScreen> {
                     models: widget.models,
                     onToggle: (v) => _toggle(i, v),
                     onDelete: () => _delete(i),
+                    stopping:
+                        _pendingStops.contains(
+                          _jobs[i]['active_occurrence_id'],
+                        ) ||
+                        _jobs[i]['cancel_requested'] == true,
+                    onStop: () => _stopOccurrence(_jobs[i]),
                     onTap: () => _edit(index: i),
                   ),
                   const SizedBox(height: 10),
@@ -2850,6 +2958,8 @@ class _CronRow extends StatelessWidget {
   final List<ws.OsiaModel> models;
   final ValueChanged<bool> onToggle;
   final VoidCallback onDelete;
+  final bool stopping;
+  final VoidCallback onStop;
   final VoidCallback onTap;
   const _CronRow({
     required this.job,
@@ -2859,17 +2969,23 @@ class _CronRow extends StatelessWidget {
     required this.models,
     required this.onToggle,
     required this.onDelete,
+    required this.stopping,
+    required this.onStop,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final task = (job['task'] ?? '').toString().trim();
+    final legacy = job['task_redacted'] == true;
+    final task = legacy ? '' : (job['task'] ?? '').toString().trim();
+    final title = legacy
+        ? strings.catScheduledTasks
+        : (job['title'] ?? '').toString().trim();
     final schedule = (job['schedule'] ?? '').toString();
     final modelLabel = cronModelDisplayLabel(
       job['model'],
       models,
-      strings.cronModelDefault,
+      legacy ? strings.scheduledModelNotReported : strings.cronModelDefault,
     );
     final enabled = job['enabled'] == true;
     return _OsiaCard(
@@ -2888,7 +3004,11 @@ class _CronRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      task.isEmpty ? strings.cronTaskHint : task,
+                      title.isNotEmpty
+                          ? title
+                          : task.isEmpty
+                          ? strings.cronTaskHint
+                          : task,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2899,6 +3019,16 @@ class _CronRow extends StatelessWidget {
                             : palette.textPrimary,
                       ),
                     ),
+                    if (title.isNotEmpty && task.isNotEmpty && title != task)
+                      Text(
+                        task,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: palette.textMuted,
+                        ),
+                      ),
                     const SizedBox(height: 3),
                     Text(
                       _cronSummary(schedule, strings, timeFormat),
@@ -2914,6 +3044,14 @@ class _CronRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (job['active_occurrence_id'] is String)
+                IconButton(
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  onPressed: stopping ? null : onStop,
+                  tooltip: stopping
+                      ? strings.scheduledStopping
+                      : strings.scheduledCancelRun,
+                ),
               Switch(
                 value: enabled,
                 onChanged: onToggle,
@@ -2958,12 +3096,16 @@ Map<String, dynamic>? _cronModelFromRaw(Object? raw) {
 @visibleForTesting
 Map<String, dynamic>? cronModelMetadataForModelId(
   String? modelId,
-  List<ws.OsiaModel> models,
-) {
+  List<ws.OsiaModel> models, {
+  String? providerId,
+}) {
   final id = (modelId ?? '').trim();
   if (id.isEmpty) return null;
   for (final m in models) {
-    if (m.id == id) {
+    if (m.id == id &&
+        (providerId == null ||
+            providerId.isEmpty ||
+            m.provider == providerId)) {
       final provider = (m.provider ?? '').trim();
       return {
         'provider': provider.isEmpty ? _providerForModel(id, models) : provider,
@@ -2972,7 +3114,13 @@ Map<String, dynamic>? cronModelMetadataForModelId(
       };
     }
   }
-  return {'provider': _providerForModel(id, models), 'id': id, 'label': id};
+  return {
+    'provider': providerId == null || providerId.isEmpty
+        ? _providerForModel(id, models)
+        : providerId,
+    'id': id,
+    'label': id,
+  };
 }
 
 @visibleForTesting
@@ -3008,6 +3156,8 @@ Map<String, dynamic> buildCronJobForSettingsSave({
   required bool enabled,
   required String? conversationId,
   required Map<String, dynamic>? model,
+  String? title,
+  bool clearModel = false,
 }) {
   final job = <String, dynamic>{
     ...?initialJob,
@@ -3015,6 +3165,7 @@ Map<String, dynamic> buildCronJobForSettingsSave({
     'schedule': schedule,
     'enabled': enabled,
     'conversation_id': conversationId,
+    'title': ?title,
   };
   for (final obsoleteField in const <String>[
     'grant_refs',
@@ -3028,7 +3179,11 @@ Map<String, dynamic> buildCronJobForSettingsSave({
   }
   final cleanModel = _cronModelFromRaw(model);
   if (cleanModel == null) {
-    job.remove('model');
+    if (clearModel) {
+      job['model'] = null;
+    } else {
+      job.remove('model');
+    }
   } else {
     job['model'] = cleanModel;
   }
@@ -3047,12 +3202,14 @@ class _CronEditScreen extends StatefulWidget {
   final ws.WebSocketService wsService;
   final List<ws.OsiaModel> models;
   final String? currentModel;
+  final String? currentProvider;
   const _CronEditScreen({
     this.initialJob,
     required this.timeFormat,
     required this.wsService,
     required this.models,
     required this.currentModel,
+    required this.currentProvider,
   });
 
   @override
@@ -3061,6 +3218,7 @@ class _CronEditScreen extends StatefulWidget {
 
 class _CronEditScreenState extends State<_CronEditScreen> {
   final TextEditingController _taskCtrl = TextEditingController();
+  final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _intervalCtrl = TextEditingController(text: '5');
   _CronType _type = _CronType.repeat;
   _RepeatUnit _unit = _RepeatUnit.minutes;
@@ -3071,6 +3229,7 @@ class _CronEditScreenState extends State<_CronEditScreen> {
   bool _enabled = true;
   late List<ws.OsiaModel> _models;
   Map<String, dynamic>? _selectedModel;
+  bool _modelChosen = false;
   ValueNotifier<ModelSelectorState>? _modelSelectorNotifier;
   StreamSubscription<ws.OsiaMessage>? _modelSub;
 
@@ -3094,6 +3253,7 @@ class _CronEditScreenState extends State<_CronEditScreen> {
     final job = widget.initialJob;
     if (job != null) {
       _taskCtrl.text = (job['task'] ?? '').toString();
+      _titleCtrl.text = (job['title'] ?? '').toString();
       _enabled = job['enabled'] == true;
       _selectedModel = _cronModelFromRaw(job['model']);
       // Pre-fill the linked conversation (null/empty → "new conversation").
@@ -3121,6 +3281,7 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       _selectedModel = cronModelMetadataForModelId(
         widget.currentModel,
         _models,
+        providerId: widget.currentProvider,
       );
     }
     _modelSub = widget.wsService.messageStream.listen((msg) {
@@ -3131,12 +3292,14 @@ class _CronEditScreenState extends State<_CronEditScreen> {
           notifier.value = _modelPickerState();
         }
         if (widget.initialJob == null &&
+            !_modelChosen &&
             _selectedModel == null &&
             (widget.currentModel ?? '').trim().isNotEmpty) {
           setState(() {
             _selectedModel = cronModelMetadataForModelId(
               widget.currentModel,
               msg.models,
+              providerId: widget.currentProvider,
             );
           });
         }
@@ -3165,6 +3328,7 @@ class _CronEditScreenState extends State<_CronEditScreen> {
     _convSub?.cancel();
     _connSub?.cancel();
     _taskCtrl.dispose();
+    _titleCtrl.dispose();
     _intervalCtrl.dispose();
     super.dispose();
   }
@@ -3225,14 +3389,25 @@ class _CronEditScreenState extends State<_CronEditScreen> {
     }
     try {
       final currentId = (_selectedModel?['id'] ?? '').toString();
+      ws.OsiaModel? picked;
       final chosen = await showModelSelector(
         context: context,
         stateListenable: notifier,
         currentModel: currentId.isEmpty ? null : currentId,
+        currentProvider: _selectedModel?['provider']?.toString(),
+        onModelSelected: (item) => picked = item,
         hierarchyActive: false,
       );
-      if (chosen == null) return;
-      final meta = cronModelMetadataForModelId(chosen, _models);
+      if (chosen == null || !mounted) return;
+      final selected = picked;
+      final meta = selected == null
+          ? cronModelMetadataForModelId(chosen, _models)
+          : {
+              'id': selected.id,
+              'provider':
+                  selected.provider ?? _providerForModel(selected.id, _models),
+              'label': selected.label,
+            };
       if (meta == null) {
         if (!mounted) return;
         ScaffoldMessenger.of(
@@ -3240,7 +3415,10 @@ class _CronEditScreenState extends State<_CronEditScreen> {
         ).showSnackBar(SnackBar(content: Text(strings.cronModelInvalid)));
         return;
       }
-      if (mounted) setState(() => _selectedModel = meta);
+      setState(() {
+        _modelChosen = true;
+        _selectedModel = meta;
+      });
     } finally {
       if (_modelSelectorNotifier == notifier) {
         _modelSelectorNotifier = null;
@@ -3302,6 +3480,8 @@ class _CronEditScreenState extends State<_CronEditScreen> {
       // `{..., "conversation_id": null}` job shape.
       conversationId: _conversationId,
       model: _selectedModel,
+      clearModel: _modelChosen && _selectedModel == null,
+      title: _instructionRedacted ? null : _titleCtrl.text.trim(),
     );
     Navigator.of(context).pop(job);
   }
@@ -3324,11 +3504,21 @@ class _CronEditScreenState extends State<_CronEditScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!_instructionRedacted) ...[
+                _FieldLabel(strings.scheduledTitleLabel, palette),
+                const SizedBox(height: 8),
+                _OsiaTextField(
+                  controller: _titleCtrl,
+                  hint: strings.scheduledTitleLabel,
+                  palette: palette,
+                ),
+                const SizedBox(height: 16),
+              ],
               _FieldLabel(strings.cronTaskLabel, palette),
               const SizedBox(height: 8),
               if (_instructionRedacted)
                 _EmptyHint(
-                  label: strings.scheduledInstructionPrivate,
+                  label: strings.scheduledInstructionUnavailable,
                   palette: palette,
                 )
               else
@@ -3350,12 +3540,25 @@ class _CronEditScreenState extends State<_CronEditScreen> {
                 ),
               ),
               const SizedBox(height: 20),
+              if (widget.initialJob?['timezone'] case final String zone
+                  when zone.isNotEmpty)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(strings.scheduledTimeZone),
+                  subtitle: Text(zone),
+                ),
               if (_type == _CronType.repeat)
                 ..._buildRepeat(palette, strings)
               else
                 ..._buildOnce(palette, strings),
               const SizedBox(height: 24),
               _buildModelField(palette, strings),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.scheduledEnabled),
+                value: _enabled,
+                onChanged: (value) => setState(() => _enabled = value),
+              ),
               const SizedBox(height: 24),
               _buildConversationField(palette, strings),
               const SizedBox(height: 28),
@@ -3519,11 +3722,24 @@ class _CronEditScreenState extends State<_CronEditScreen> {
           value: cronModelDisplayLabel(
             _selectedModel,
             _models,
-            strings.cronModelDefault,
+            _instructionRedacted && !_modelChosen
+                ? strings.scheduledModelNotReported
+                : strings.cronModelDefault,
           ),
           palette: palette,
           onTap: _pickModel,
         ),
+        if (_selectedModel != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: () => setState(() {
+                _selectedModel = null;
+                _modelChosen = true;
+              }),
+              child: Text(strings.cronModelDefault),
+            ),
+          ),
       ],
     );
   }

@@ -867,7 +867,8 @@ String relayFramePriority(Map<String, Object?> frame) {
       type == 'active_conversation' ||
       type == 'conversation_history' ||
       type == 'relay_chunk_error' ||
-      type == 'cron_notification') {
+      type == 'cron_notification' ||
+      type == 'cancel_scheduled_occurrence') {
     return relayPriorityCritical;
   }
   if (type == 'heartbeat_data' || type == 'mcp_status') {

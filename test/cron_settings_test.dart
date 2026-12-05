@@ -86,6 +86,156 @@ Future<_CronSocket> _openCron(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'paired task keeps the selected account model through save and reopen',
+    (tester) async {
+      final service = await _openCron(tester);
+      final record = {
+        ..._original,
+        'title': 'Météo',
+        'task': 'Vérifie la météo',
+        'conversation_id': 'conv-meteo',
+        'timezone': 'Europe/Paris',
+      };
+      service.emitConfig('revision-2', [record]);
+      service.handleIncomingFrameForTest({
+        'type': 'models_list',
+        'models': [
+          {'id': 'gpt-6.2', 'provider': 'openai', 'label': 'GPT API'},
+          {
+            'id': 'gpt-6.2',
+            'provider': 'chatgpt_account',
+            'label': 'GPT 6.2 Codex',
+          },
+        ],
+      });
+      await tester.pumpAndSettle();
+      Future<void> openEditor() async {
+        await tester.tap(find.text('Météo'));
+        await tester.pump();
+        service.handleIncomingFrameForTest({
+          'type': 'conversations_list',
+          'conversations': [
+            {'id': 'conv-meteo', 'title': 'Météo du jour'},
+          ],
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await openEditor();
+      expect(
+        find.widgetWithText(TextField, 'Vérifie la météo'),
+        findsOneWidget,
+      );
+      expect(find.text('Europe/Paris'), findsOneWidget);
+      final defaultChoice = find.text(osiaStringsEn.cronModelDefault);
+      await tester.ensureVisible(defaultChoice);
+      await tester.tap(defaultChoice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('provider:chatgpt_account')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('GPT 6.2 Codex'));
+      await tester.pumpAndSettle();
+      final save = find.text(osiaStringsEn.save);
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final saved =
+          (service.writes.single['value'] as List).single
+              as Map<String, dynamic>;
+      expect(saved['model'], {
+        'id': 'gpt-6.2',
+        'provider': 'chatgpt_account',
+        'label': 'GPT 6.2 Codex',
+      });
+      expect(saved['conversation_id'], 'conv-meteo');
+      expect(saved['task'], 'Vérifie la météo');
+      service.emitConfig('revision-3', [saved]);
+      await tester.pumpAndSettle();
+      await openEditor();
+      expect(find.textContaining('GPT 6.2 Codex'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Stop targets the running occurrence once and leaves the recurrence enabled',
+    (tester) async {
+      final service = await _openCron(tester);
+      final running = {..._original, 'active_occurrence_id': 'occ-1'};
+      service.emitConfig('revision-1', [running]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(osiaStringsEn.scheduledCancelRun));
+      await tester.pump();
+      expect(find.byTooltip(osiaStringsEn.scheduledStopping), findsOneWidget);
+      expect(
+        service.sent
+            .where((f) => f['type'] == 'cancel_scheduled_occurrence')
+            .single,
+        {
+          'type': 'cancel_scheduled_occurrence',
+          'task_id': 'original',
+          'occurrence_id': 'occ-1',
+        },
+      );
+      expect(service.writes, isEmpty);
+      service.emitConfig('revision-1', [_original]);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.stop_circle_outlined), findsNothing);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('a paired phone displays canonical PC general settings', (
+    tester,
+  ) async {
+    final service = _CronSocket([]);
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      OsiaTheme(
+        palette: osiaPalette,
+        child: OsiaL10n(
+          strings: osiaStringsFr,
+          child: MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SystemSettingsSection(wsService: service),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final general = {
+      'language': 'de',
+      'ui_theme': 'amber',
+      'show_capsule': true,
+      'time_format': '12h',
+      'desktop_general_available': true,
+    };
+    service.handleIncomingFrameForTest({'type': 'config', 'config': general});
+    await tester.pump();
+    expect(
+      service.sent.where((f) => f['include_desktop_general'] == true),
+      hasLength(1),
+    );
+    service.handleIncomingFrameForTest({
+      'type': 'config',
+      'config': {...general, 'desktop_autostart_enabled': false},
+    });
+    await tester.pump();
+    expect(find.text('Deutsch'), findsOneWidget);
+    expect(find.text('Amber'), findsOneWidget);
+    expect(find.text(osiaStringsFr.settingEnabled), findsOneWidget);
+    expect(find.text(osiaStringsFr.settingDisabled), findsOneWidget);
+    expect(
+      osiaStringsFr.scheduledInstructionUnavailable,
+      contains('consigne de la tâche'),
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a stale toggle reloads the PC list and its revision', (
     tester,
   ) async {
@@ -146,6 +296,28 @@ void main() {
       'key': 'cron_jobs',
       'value': [_original],
     });
+  });
+
+  test('reconnect retries Stop only for the same still-running occurrence', () {
+    final service = _CronSocket([]);
+    addTearDown(service.dispose);
+    final running = {..._original, 'active_occurrence_id': 'first'};
+    int stops() => service.sent
+        .where((f) => f['type'] == 'cancel_scheduled_occurrence')
+        .length;
+    expect(service.cancelScheduledOccurrence('original', 'first'), isTrue);
+    service.emitConfig('revision-1', [running]);
+    expect(stops(), 1);
+    service.handleChannelDoneForTest();
+    service.emitConfig('revision-1', [running]);
+    service.emitConfig('revision-1', [running]);
+    expect(stops(), 2);
+    service.handleChannelDoneForTest();
+    service.emitConfig('revision-1', [
+      {..._original, 'active_occurrence_id': 'next'},
+    ]);
+    expect(stops(), 2);
+    expect(service.sent.where((f) => f['occurrence_id'] == 'next'), isEmpty);
   });
 
   test('an unavailable revision does not bypass the PC revision guard', () {

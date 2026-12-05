@@ -1095,10 +1095,10 @@ class OsiaStrings {
       .replaceAll('{done}', '$done')
       .replaceAll('{total}', '$total');
 
-  String _autonomousAuthorizationText(Map<String, String> values) =>
+  String _localizedText(Map<String, String> values) =>
       values[languageCode] ?? values['en']!;
 
-  String get autonomousAuthorizeAndStart => _autonomousAuthorizationText(const {
+  String get autonomousAuthorizeAndStart => _localizedText(const {
     'en': 'Authorize and Start',
     'fr': 'Autoriser et démarrer',
     'zh': '授权并开始',
@@ -1106,7 +1106,7 @@ class OsiaStrings {
     'de': 'Autorisieren und starten',
     'es': 'Autorizar e iniciar',
   });
-  String get autonomousReviewPlan => _autonomousAuthorizationText(const {
+  String get autonomousReviewPlan => _localizedText(const {
     'en': 'Review plan before execution',
     'fr': 'Examiner le plan avant exécution',
     'zh': '执行前审核计划',
@@ -1114,25 +1114,23 @@ class OsiaStrings {
     'de': 'Plan vor Ausführung prüfen',
     'es': 'Revisar el plan antes de ejecutar',
   });
-  String get autonomousRequestedCapabilities =>
-      _autonomousAuthorizationText(const {
-        'en': 'Requested capabilities',
-        'fr': 'Capacités demandées',
-        'zh': '请求的能力',
-        'ja': '要求された機能',
-        'de': 'Angeforderte Fähigkeiten',
-        'es': 'Capacidades solicitadas',
-      });
-  String get autonomousAdditionalPermission =>
-      _autonomousAuthorizationText(const {
-        'en': 'Additional permission required',
-        'fr': 'Autorisation supplémentaire requise',
-        'zh': '需要额外权限',
-        'ja': '追加の権限が必要です',
-        'de': 'Zusätzliche Berechtigung erforderlich',
-        'es': 'Se requiere permiso adicional',
-      });
-  String get autonomousApproveExact => _autonomousAuthorizationText(const {
+  String get autonomousRequestedCapabilities => _localizedText(const {
+    'en': 'Requested capabilities',
+    'fr': 'Capacités demandées',
+    'zh': '请求的能力',
+    'ja': '要求された機能',
+    'de': 'Angeforderte Fähigkeiten',
+    'es': 'Capacidades solicitadas',
+  });
+  String get autonomousAdditionalPermission => _localizedText(const {
+    'en': 'Additional permission required',
+    'fr': 'Autorisation supplémentaire requise',
+    'zh': '需要额外权限',
+    'ja': '追加の権限が必要です',
+    'de': 'Zusätzliche Berechtigung erforderlich',
+    'es': 'Se requiere permiso adicional',
+  });
+  String get autonomousApproveExact => _localizedText(const {
     'en': 'Approve exact scope',
     'fr': 'Approuver la portée exacte',
     'zh': '批准精确范围',
@@ -1140,7 +1138,7 @@ class OsiaStrings {
     'de': 'Exakten Umfang genehmigen',
     'es': 'Aprobar alcance exacto',
   });
-  String get autonomousDeny => _autonomousAuthorizationText(const {
+  String get autonomousDeny => _localizedText(const {
     'en': 'Deny',
     'fr': 'Refuser',
     'zh': '拒绝',
@@ -1148,7 +1146,7 @@ class OsiaStrings {
     'de': 'Ablehnen',
     'es': 'Denegar',
   });
-  String get autonomousPcOnly => _autonomousAuthorizationText(const {
+  String get autonomousPcOnly => _localizedText(const {
     'en': 'Local PC review required; mobile approval is unavailable.',
     'fr': 'Examen local sur le PC requis ; approbation mobile indisponible.',
     'zh': '需要在本地电脑上审核；无法通过手机批准。',
@@ -1157,7 +1155,7 @@ class OsiaStrings {
     'es':
         'Se requiere revisión local en el PC; no se puede aprobar en el móvil.',
   });
-  String get autonomousRevoke => _autonomousAuthorizationText(const {
+  String get autonomousRevoke => _localizedText(const {
     'en': 'Revoke',
     'fr': 'Révoquer',
     'zh': '撤销',
@@ -1165,16 +1163,15 @@ class OsiaStrings {
     'de': 'Widerrufen',
     'es': 'Revocar',
   });
-  String get autonomousAuthorizationRevoked =>
-      _autonomousAuthorizationText(const {
-        'en': 'Authorization revoked; automatic continuation blocked',
-        'fr': 'Autorisation révoquée ; poursuite automatique bloquée',
-        'zh': '授权已撤销；自动继续已被阻止',
-        'ja': '承認が取り消され、自動続行はブロックされました',
-        'de': 'Autorisierung widerrufen; automatische Fortsetzung blockiert',
-        'es': 'Autorización revocada; continuación automática bloqueada',
-      });
-  String get autonomousOutcomeUnknown => _autonomousAuthorizationText(const {
+  String get autonomousAuthorizationRevoked => _localizedText(const {
+    'en': 'Authorization revoked; automatic continuation blocked',
+    'fr': 'Autorisation révoquée ; poursuite automatique bloquée',
+    'zh': '授权已撤销；自动继续已被阻止',
+    'ja': '承認が取り消され、自動続行はブロックされました',
+    'de': 'Autorisierung widerrufen; automatische Fortsetzung blockiert',
+    'es': 'Autorización revocada; continuación automática bloqueada',
+  });
+  String get autonomousOutcomeUnknown => _localizedText(const {
     'en': 'Prior action outcome unknown; automatic continuation blocked',
     'fr': 'Résultat antérieur inconnu ; poursuite automatique bloquée',
     'zh': '先前操作结果未知；自动继续已被阻止',
@@ -1183,7 +1180,7 @@ class OsiaStrings {
     'es': 'Resultado anterior desconocido; continuación automática bloqueada',
   });
 
-  String get autonomousDocuments => _autonomousAuthorizationText(const {
+  String get autonomousDocuments => _localizedText(const {
     'en': 'Documents',
     'fr': 'Documents',
     'zh': '文档',
@@ -1192,7 +1189,7 @@ class OsiaStrings {
     'es': 'Documentos',
   });
 
-  String get autonomousAddDocuments => _autonomousAuthorizationText(const {
+  String get autonomousAddDocuments => _localizedText(const {
     'en': 'Add',
     'fr': 'Ajouter',
     'zh': '添加',
@@ -1201,7 +1198,7 @@ class OsiaStrings {
     'es': 'Añadir',
   });
 
-  String get autonomousRemoveDocument => _autonomousAuthorizationText(const {
+  String get autonomousRemoveDocument => _localizedText(const {
     'en': 'Remove document',
     'fr': 'Retirer le document',
     'zh': '移除文档',
@@ -1210,7 +1207,7 @@ class OsiaStrings {
     'es': 'Quitar documento',
   });
 
-  String get documentTransferPreparing => _autonomousAuthorizationText(const {
+  String get documentTransferPreparing => _localizedText(const {
     'en': 'Preparing…',
     'fr': 'Préparation…',
     'zh': '正在准备…',
@@ -1219,7 +1216,7 @@ class OsiaStrings {
     'es': 'Preparando…',
   });
 
-  String get documentTransferUploading => _autonomousAuthorizationText(const {
+  String get documentTransferUploading => _localizedText(const {
     'en': 'Uploading…',
     'fr': 'Envoi…',
     'zh': '正在上传…',
@@ -1228,7 +1225,7 @@ class OsiaStrings {
     'es': 'Subiendo…',
   });
 
-  String get documentTransferVerifying => _autonomousAuthorizationText(const {
+  String get documentTransferVerifying => _localizedText(const {
     'en': 'Verifying…',
     'fr': 'Vérification…',
     'zh': '正在验证…',
@@ -1237,7 +1234,7 @@ class OsiaStrings {
     'es': 'Verificando…',
   });
 
-  String get documentTransferReady => _autonomousAuthorizationText(const {
+  String get documentTransferReady => _localizedText(const {
     'en': 'Ready',
     'fr': 'Prêt',
     'zh': '已就绪',
@@ -1246,7 +1243,7 @@ class OsiaStrings {
     'es': 'Listo',
   });
 
-  String get documentTransferFailed => _autonomousAuthorizationText(const {
+  String get documentTransferFailed => _localizedText(const {
     'en': 'Upload failed. Remove the document and try again.',
     'fr': "L'envoi a échoué. Retirez le document et réessayez.",
     'zh': '上传失败。请移除文档后重试。',
@@ -1255,7 +1252,7 @@ class OsiaStrings {
     'es': 'La carga falló. Quita el documento e inténtalo de nuevo.',
   });
 
-  String get documentProcessingFailed => _autonomousAuthorizationText(const {
+  String get documentProcessingFailed => _localizedText(const {
     'en': 'Document processing failed',
     'fr': 'Le traitement du document a échoué',
     'zh': '文档处理失败',
@@ -1319,64 +1316,163 @@ class OsiaStrings {
     return localized?[languageCode] ?? localized?['en'] ?? phase;
   }
 
-  String get scheduledAuthorizationTitle => _autonomousAuthorizationText(const {
-    'en': 'Scheduled task authorization',
-    'fr': 'Autorisation de la tÃ¢che planifiÃ©e',
-    'zh': 'å®šæ—¶ä»»åŠ¡æŽˆæƒ',
-    'ja': 'ã‚¹ã‚±ã‚¸ãƒ¥ãƒ¼ãƒ«ã‚¿ã‚¹ã‚¯ã®æ‰¿èª',
-    'de': 'Autorisierung der geplanten Aufgabe',
-    'es': 'AutorizaciÃ³n de tarea programada',
+  String get pcGeneralSettings => _localizedText(const {
+    'en': 'PC settings',
+    'fr': 'Réglages généraux du PC',
+    'zh': '电脑常规设置',
+    'ja': 'PC の一般設定',
+    'de': 'Allgemeine PC-Einstellungen',
+    'es': 'Ajustes generales del PC',
   });
-  String get scheduledAuthorize => _autonomousAuthorizationText(const {
+
+  String get pcShowCapsule => _localizedText(const {
+    'en': 'Show capsule',
+    'fr': 'Afficher la capsule',
+    'zh': '显示胶囊',
+    'ja': 'カプセルを表示',
+    'de': 'Kapsel anzeigen',
+    'es': 'Mostrar la cápsula',
+  });
+
+  String get pcStartAtLogin => _localizedText(const {
+    'en': 'Launch OSIA at login',
+    'fr': 'Lancer OSIA au démarrage',
+    'zh': '登录时启动 OSIA',
+    'ja': 'ログイン時に OSIA を起動',
+    'de': 'OSIA bei der Anmeldung starten',
+    'es': 'Iniciar OSIA al iniciar sesión',
+  });
+
+  String get settingEnabled => _localizedText(const {
+    'en': 'Enabled',
+    'fr': 'Activé',
+    'zh': '已开启',
+    'ja': 'オン',
+    'de': 'Aktiviert',
+    'es': 'Activado',
+  });
+
+  String get settingDisabled => _localizedText(const {
+    'en': 'Disabled',
+    'fr': 'Désactivé',
+    'zh': '已关闭',
+    'ja': 'オフ',
+    'de': 'Deaktiviert',
+    'es': 'Desactivado',
+  });
+
+  String get scheduledTitleLabel => _localizedText(const {
+    'en': 'Task name',
+    'fr': 'Nom de la tâche',
+    'zh': '任务名称',
+    'ja': 'タスク名',
+    'de': 'Aufgabenname',
+    'es': 'Nombre de la tarea',
+  });
+
+  String get scheduledTimeZone => _localizedText(const {
+    'en': 'Time zone',
+    'fr': 'Fuseau horaire',
+    'zh': '时区',
+    'ja': 'タイムゾーン',
+    'de': 'Zeitzone',
+    'es': 'Zona horaria',
+  });
+
+  String get scheduledEnabled => _localizedText(const {
+    'en': 'Enable task',
+    'fr': 'Activer la tâche',
+    'zh': '启用任务',
+    'ja': 'タスクを有効にする',
+    'de': 'Aufgabe aktivieren',
+    'es': 'Activar tarea',
+  });
+
+  String get scheduledCancelRun => _localizedText(const {
+    'en': 'Stop this run',
+    'fr': 'Arrêter cette exécution',
+    'zh': '停止本次执行',
+    'ja': '今回の実行を停止',
+    'de': 'Diese Ausführung stoppen',
+    'es': 'Detener esta ejecución',
+  });
+
+  String get scheduledStopping => _localizedText(const {
+    'en': 'Stopping…',
+    'fr': 'Arrêt en cours…',
+    'zh': '正在停止…',
+    'ja': '停止中…',
+    'de': 'Wird gestoppt…',
+    'es': 'Deteniendo…',
+  });
+
+  String get scheduledModelNotReported => _localizedText(const {
+    'en': 'Model not reported by the PC',
+    'fr': 'Modèle non indiqué par le PC',
+    'zh': '电脑未提供模型信息',
+    'ja': 'PC からモデル情報が届いていません',
+    'de': 'Modell vom PC nicht gemeldet',
+    'es': 'El PC no ha indicado el modelo',
+  });
+
+  String get scheduledAuthorizationTitle => _localizedText(const {
+    'en': 'Scheduled task authorization',
+    'fr': 'Autorisation de la tâche planifiée',
+    'zh': '定时任务授权',
+    'ja': 'スケジュールタスクの承認',
+    'de': 'Autorisierung der geplanten Aufgabe',
+    'es': 'Autorización de tarea programada',
+  });
+  String get scheduledAuthorize => _localizedText(const {
     'en': 'Authorize',
     'fr': 'Autoriser',
-    'zh': 'æŽˆæƒ',
-    'ja': 'æ‰¿èª',
+    'zh': '授权',
+    'ja': '承認',
     'de': 'Autorisieren',
     'es': 'Autorizar',
   });
-  String get scheduledReauthorize => _autonomousAuthorizationText(const {
+  String get scheduledReauthorize => _localizedText(const {
     'en': 'Reauthorize',
-    'fr': 'RÃ©autoriser',
-    'zh': 'é‡æ–°æŽˆæƒ',
-    'ja': 'å†æ‰¿èª',
+    'fr': 'Réautoriser',
+    'zh': '重新授权',
+    'ja': '再承認',
     'de': 'Erneut autorisieren',
     'es': 'Volver a autorizar',
   });
-  String get scheduledDisable => _autonomousAuthorizationText(const {
+  String get scheduledDisable => _localizedText(const {
     'en': 'Disable',
-    'fr': 'DÃ©sactiver',
-    'zh': 'åœç”¨',
-    'ja': 'ç„¡åŠ¹åŒ–',
+    'fr': 'Désactiver',
+    'zh': '停用',
+    'ja': '無効化',
     'de': 'Deaktivieren',
     'es': 'Desactivar',
   });
-  String get scheduledInstructionPrivate => _autonomousAuthorizationText(const {
-    'en': 'The task instruction stays private on the PC.',
-    'fr': "L'instruction de la tÃ¢che reste privÃ©e sur le PC.",
-    'zh': 'ä»»åŠ¡æŒ‡ä»¤ä»…ä¿ç•™åœ¨ PC ä¸Šã€‚',
-    'ja': 'ã‚¿ã‚¹ã‚¯æŒ‡ç¤ºã¯ PC ä¸Šã§éžå…¬é–‹ã®ã¾ã¾ã§ã™ã€‚',
-    'de': 'Die Aufgabenanweisung bleibt auf dem PC privat.',
-    'es': 'La instrucciÃ³n de la tarea permanece privada en el PC.',
+  String get scheduledInstructionUnavailable => _localizedText(const {
+    'en': 'Update OSIA on your PC to see the task instruction.',
+    'fr': 'Mets OSIA à jour sur ton PC pour afficher la consigne de la tâche.',
+    'zh': '更新电脑上的 OSIA 即可查看任务指令。',
+    'ja': 'タスクの指示を表示するには、PC の OSIA を更新してください。',
+    'de': 'Aktualisiere OSIA auf deinem PC, um die Aufgabenanweisung zu sehen.',
+    'es': 'Actualiza OSIA en tu PC para ver la instrucción de la tarea.',
   });
-  String get scheduledPcReviewRequired => _autonomousAuthorizationText(const {
+  String get scheduledPcReviewRequired => _localizedText(const {
     'en': 'This task requires local review on the PC.',
-    'fr': 'Cette tÃ¢che exige un examen local sur le PC.',
-    'zh': 'æ­¤ä»»åŠ¡éœ€è¦åœ¨ PC ä¸Šæœ¬åœ°å®¡æ ¸ã€‚',
-    'ja': 'ã“ã®ã‚¿ã‚¹ã‚¯ã¯ PC ä¸Šã§ã®ãƒ­ãƒ¼ã‚«ãƒ«ç¢ºèªãŒå¿…è¦ã§ã™ã€‚',
-    'de': 'Diese Aufgabe muss lokal auf dem PC geprÃ¼ft werden.',
-    'es': 'Esta tarea requiere revisiÃ³n local en el PC.',
+    'fr': 'Cette tâche exige un examen local sur le PC.',
+    'zh': '此任务需要在 PC 上本地审核。',
+    'ja': 'このタスクは PC 上でのローカル確認が必要です。',
+    'de': 'Diese Aufgabe muss lokal auf dem PC geprüft werden.',
+    'es': 'Esta tarea requiere revisión local en el PC.',
   });
-  String get scheduledExactCapabilities => _autonomousAuthorizationText(const {
+  String get scheduledExactCapabilities => _localizedText(const {
     'en': 'Exact capabilities',
-    'fr': 'CapacitÃ©s exactes',
-    'zh': 'ç²¾ç¡®æƒé™',
-    'ja': 'æ­£ç¢ºãªæ©Ÿèƒ½',
-    'de': 'Exakte FÃ¤higkeiten',
+    'fr': 'Capacités exactes',
+    'zh': '精确权限',
+    'ja': '正確な機能',
+    'de': 'Exakte Fähigkeiten',
     'es': 'Capacidades exactas',
   });
 
-  String scheduledRevision(int value) => _autonomousAuthorizationText({
+  String scheduledRevision(int value) => _localizedText({
     'en': 'Revision $value',
     'fr': 'R\u00e9vision $value',
     'zh': '\u4fee\u8ba2 $value',
@@ -1385,7 +1481,7 @@ class OsiaStrings {
     'es': 'Revisi\u00f3n $value',
   });
 
-  String scheduledMaxExecutions(int value) => _autonomousAuthorizationText({
+  String scheduledMaxExecutions(int value) => _localizedText({
     'en': 'Maximum executions: $value',
     'fr': "Nombre maximal d'executions : $value",
     'zh': '\u6700\u5927\u6267\u884c\u6b21\u6570\uff1a$value',
@@ -1394,7 +1490,7 @@ class OsiaStrings {
     'es': 'Ejecuciones m\u00e1ximas: $value',
   });
 
-  String scheduledExpires(String value) => _autonomousAuthorizationText({
+  String scheduledExpires(String value) => _localizedText({
     'en': 'Expires: $value',
     'fr': 'Expire : $value',
     'zh': '\u5230\u671f\u65f6\u95f4\uff1a$value',
@@ -1407,70 +1503,70 @@ class OsiaStrings {
     final values = <String, Map<String, String>>{
       'authorized': {
         'en': 'Authorized',
-        'fr': 'AutorisÃ©e',
-        'zh': 'å·²æŽˆæƒ',
-        'ja': 'æ‰¿èªæ¸ˆã¿',
+        'fr': 'Autorisée',
+        'zh': '已授权',
+        'ja': '承認済み',
         'de': 'Autorisiert',
         'es': 'Autorizada',
       },
       'authorization_expired': {
         'en': 'Expired',
-        'fr': 'ExpirÃ©e',
-        'zh': 'å·²è¿‡æœŸ',
-        'ja': 'æœŸé™åˆ‡ã‚Œ',
+        'fr': 'Expirée',
+        'zh': '已过期',
+        'ja': '期限切れ',
         'de': 'Abgelaufen',
         'es': 'Caducada',
       },
       'authorization_revoked': {
         'en': 'Revoked',
-        'fr': 'RÃ©voquÃ©e',
-        'zh': 'å·²æ’¤é”€',
-        'ja': 'å–ã‚Šæ¶ˆã—æ¸ˆã¿',
+        'fr': 'Révoquée',
+        'zh': '已撤销',
+        'ja': '取り消し済み',
         'de': 'Widerrufen',
         'es': 'Revocada',
       },
       'authorization_invalidated_by_edit': {
-        'en': 'Edited â€” authorization required',
-        'fr': 'ModifiÃ©e â€” autorisation requise',
-        'zh': 'å·²ä¿®æ”¹ â€” éœ€è¦æŽˆæƒ',
-        'ja': 'ç·¨é›†æ¸ˆã¿ â€” å†æ‰¿èªãŒå¿…è¦',
-        'de': 'GeÃ¤ndert â€“ Autorisierung erforderlich',
-        'es': 'Editada â€” requiere autorizaciÃ³n',
+        'en': 'Edited — authorization required',
+        'fr': 'Modifiée — autorisation requise',
+        'zh': '已修改 — 需要授权',
+        'ja': '編集済み — 再承認が必要',
+        'de': 'Geändert – Autorisierung erforderlich',
+        'es': 'Editada — requiere autorización',
       },
       'disabled': {
         'en': 'Disabled',
-        'fr': 'DÃ©sactivÃ©e',
-        'zh': 'å·²åœç”¨',
-        'ja': 'ç„¡åŠ¹',
+        'fr': 'Désactivée',
+        'zh': '已停用',
+        'ja': '無効',
         'de': 'Deaktiviert',
         'es': 'Desactivada',
       },
       'running': {
         'en': 'Running',
         'fr': 'En cours',
-        'zh': 'æ­£åœ¨è¿è¡Œ',
-        'ja': 'å®Ÿè¡Œä¸­',
-        'de': 'Wird ausgefÃ¼hrt',
-        'es': 'En ejecuciÃ³n',
+        'zh': '正在运行',
+        'ja': '実行中',
+        'de': 'Wird ausgeführt',
+        'es': 'En ejecución',
       },
       'blocked_outcome_unknown': {
-        'en': 'Blocked â€” prior outcome unknown',
-        'fr': 'BloquÃ©e â€” rÃ©sultat antÃ©rieur inconnu',
-        'zh': 'å·²é˜»æ­¢ â€” ä¸Šæ¬¡ç»“æžœæœªçŸ¥',
-        'ja': 'ãƒ–ãƒ­ãƒƒã‚¯ä¸­ â€” ä»¥å‰ã®çµæžœãŒä¸æ˜Ž',
-        'de': 'Blockiert â€“ vorheriges Ergebnis unbekannt',
-        'es': 'Bloqueada â€” resultado anterior desconocido',
+        'en': 'Blocked — prior outcome unknown',
+        'fr': 'Bloquée — résultat antérieur inconnu',
+        'zh': '已阻止 — 上次结果未知',
+        'ja': 'ブロック中 — 以前の結果が不明',
+        'de': 'Blockiert – vorheriges Ergebnis unbekannt',
+        'es': 'Bloqueada — resultado anterior desconocido',
       },
     };
-    return _autonomousAuthorizationText(
+    return _localizedText(
       values[status] ??
           const {
             'en': 'Authorization required',
             'fr': 'Autorisation requise',
-            'zh': 'éœ€è¦æŽˆæƒ',
-            'ja': 'æ‰¿èªãŒå¿…è¦',
+            'zh': '需要授权',
+            'ja': '承認が必要',
             'de': 'Autorisierung erforderlich',
-            'es': 'AutorizaciÃ³n requerida',
+            'es': 'Autorización requerida',
           },
     );
   }
