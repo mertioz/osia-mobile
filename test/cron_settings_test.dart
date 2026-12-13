@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:osia_mobile/l10n.dart';
 import 'package:osia_mobile/screens/providers_screen.dart';
+import 'package:osia_mobile/services/transport_coordinator.dart';
 import 'package:osia_mobile/services/websocket_service.dart' as ws;
 import 'package:osia_mobile/theme.dart';
 
 class _CronSocket extends ws.WebSocketService {
-  _CronSocket(this.sent)
+  _CronSocket(this.sent, {bool direct = true})
     : super(
         ip: '127.0.0.1',
         token: 'test-only',
@@ -15,12 +16,28 @@ class _CronSocket extends ws.WebSocketService {
           sent.add(frame);
           return true;
         },
-      );
+      ) {
+    if (direct) {
+      markDirectTransportConnectedForTest(ApplicationTransportKind.lan);
+    }
+  }
 
   final List<Map<String, dynamic>> sent;
+  bool rejectWrites = false;
 
   @override
-  ws.ConnectionState get state => ws.ConnectionState.connected;
+  bool sendSetCronJobs(
+    List<Map<String, dynamic>> jobs, {
+    String? expectedRevision,
+    String? writeId,
+  }) {
+    if (rejectWrites) return false;
+    return super.sendSetCronJobs(
+      jobs,
+      expectedRevision: expectedRevision,
+      writeId: writeId,
+    );
+  }
 
   @override
   Future<void> ensureConnected({
@@ -40,6 +57,8 @@ class _CronSocket extends ws.WebSocketService {
     List<Map<String, dynamic>> jobs, {
     bool conflict = false,
     bool runWindowSupported = false,
+    bool receipts = false,
+    Map<String, dynamic>? receipt,
   }) {
     handleIncomingFrameForTest({
       'type': 'config',
@@ -48,6 +67,8 @@ class _CronSocket extends ws.WebSocketService {
         'cron_jobs_revision': revision,
         if (conflict) 'cron_jobs_conflict': true,
         if (runWindowSupported) 'cron_run_window_supported': true,
+        if (receipts) 'cron_write_receipts': true,
+        'cron_write_result': ?receipt,
       },
     });
   }
@@ -88,6 +109,186 @@ Future<_CronSocket> _openCron(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a failed send never removes or switches a PC task locally', (
+    tester,
+  ) async {
+    final service = await _openCron(tester);
+    service.rejectWrites = true;
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(find.text(osiaStringsEn.cronNotSent), findsOneWidget);
+    await tester.tap(find.byTooltip(osiaStringsEn.delete));
+    await tester.pumpAndSettle();
+    expect(find.text('Original task'), findsOneWidget);
+    expect(service.writes, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the editor keeps its draft until the exact PC write succeeds', (
+    tester,
+  ) async {
+    final service = await _openCron(tester);
+    service.emitConfig('revision-1', [_original], receipts: true);
+    await tester.pump();
+    await tester.tap(find.text('Original task'));
+    await tester.pump();
+    service.handleIncomingFrameForTest({
+      'type': 'conversations_list',
+      'conversations': [],
+    });
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Original task'),
+      'Preserve this draft',
+    );
+    final save = find.text(osiaStringsEn.save);
+    await tester.ensureVisible(save);
+    service.rejectWrites = true;
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Preserve this draft'), findsOneWidget);
+    expect(find.text(osiaStringsEn.cronNotSent), findsOneWidget);
+    expect(service.writes, isEmpty);
+    service.rejectWrites = false;
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pump();
+    final write = service.writes.single;
+    expect(write['cron_write_id'], isA<String>());
+    expect(write['expected_cron_jobs_revision'], 'revision-1');
+    final updated = {..._original, 'task': 'Preserve this draft'};
+    service.emitConfig(
+      'revision-2',
+      [updated],
+      receipts: true,
+      receipt: {'id': 'unrelated', 'ok': true},
+    );
+    await tester.pump();
+    expect(find.text(osiaStringsEn.cronSaving), findsOneWidget);
+    expect(
+      find.widgetWithText(TextField, 'Preserve this draft'),
+      findsOneWidget,
+    );
+    service.emitConfig(
+      'revision-2',
+      [updated],
+      receipts: true,
+      receipt: {'id': write['cron_write_id'], 'ok': true},
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Preserve this draft'), findsOneWidget);
+    expect(service.writes, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a partial config cannot replace the last complete cron list', (
+    tester,
+  ) async {
+    final service = await _openCron(tester);
+    service.handleIncomingFrameForTest({
+      'type': 'config',
+      'config': {'desktop_autostart_enabled': true},
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Original task'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    expect(service.writes.single['expected_cron_jobs_revision'], 'revision-1');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a rejected write keeps the PC row and allows a later change', (
+    tester,
+  ) async {
+    final service = await _openCron(tester);
+    service.emitConfig('revision-1', [_original], receipts: true);
+    await tester.pump();
+    await tester.tap(find.byTooltip(osiaStringsEn.delete));
+    await tester.pump();
+    final id = service.writes.single['cron_write_id'];
+    expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+    service.emitConfig(
+      'revision-1',
+      [_original],
+      receipts: true,
+      receipt: {'id': id, 'ok': false, 'code': 'storage_error'},
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(osiaStringsEn.cronNotSaved), findsOneWidget);
+    expect(find.text('Original task'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    final next = service.writes.last['cron_write_id'];
+    expect(next, isNot(id));
+    service.emitConfig(
+      'revision-2',
+      [
+        {..._original, 'enabled': false},
+      ],
+      receipts: true,
+      receipt: {'id': next, 'ok': true},
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a disconnect never repeats a pending task edit', (tester) async {
+    final service = await _openCron(tester);
+    service.emitConfig('revision-1', [_original], receipts: true);
+    await tester.pump();
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    final id = service.writes.single['cron_write_id'];
+    service.disconnect();
+    await tester.pumpAndSettle();
+    expect(find.text(osiaStringsEn.cronUnconfirmed), findsOneWidget);
+    service.markDirectTransportConnectedForTest(
+      ApplicationTransportKind.webrtc,
+    );
+    await tester.pump();
+    service.emitConfig('revision-3', [_newOnPc], receipts: true);
+    await tester.pump();
+    service.emitConfig(
+      'revision-2',
+      [_original],
+      receipts: true,
+      receipt: {'id': id, 'ok': true},
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Added on PC'), findsOneWidget);
+    expect(service.writes, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'a missing acknowledgement refreshes without repeating the write',
+    (tester) async {
+      final service = await _openCron(tester);
+      service.emitConfig('revision-1', [_original], receipts: true);
+      await tester.pump();
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      expect(find.text(osiaStringsEn.cronSaving), findsOneWidget);
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pumpAndSettle();
+      expect(find.text(osiaStringsEn.cronUnconfirmed), findsOneWidget);
+      expect(service.writes, hasLength(1));
+      expect(service.sent.last['type'], 'get_config');
+      service.emitConfig('revision-2', [
+        {..._original, 'enabled': false},
+      ], receipts: true);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+      expect(service.writes, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'paired task keeps the selected account model through save and reopen',
     (tester) async {
@@ -358,7 +559,7 @@ void main() {
   });
 
   test('reconnect retries Stop only for the same still-running occurrence', () {
-    final service = _CronSocket([]);
+    final service = _CronSocket([], direct: false);
     addTearDown(service.dispose);
     final running = {..._original, 'active_occurrence_id': 'first'};
     int stops() => service.sent

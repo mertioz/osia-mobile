@@ -1398,6 +1398,52 @@ class OsiaStrings {
     'es': 'Activar tarea',
   });
 
+  String get cronSaving => _localizedText(const {
+    'en': 'Saving on the PC…',
+    'fr': 'Enregistrement sur le PC…',
+    'zh': '正在电脑上保存…',
+    'ja': 'PC に保存中…',
+    'de': 'Wird auf dem PC gespeichert…',
+    'es': 'Guardando en el PC…',
+  });
+
+  String get cronNotSent => _localizedText(const {
+    'en':
+        'Changes could not be sent. Check the connection to the PC and try again.',
+    'fr': 'Envoi impossible. Vérifiez la connexion au PC et réessayez.',
+    'zh': '无法发送更改。请检查与电脑的连接后重试。',
+    'ja': '変更を送信できません。PC との接続を確認して、もう一度お試しください。',
+    'de':
+        'Senden fehlgeschlagen. Prüfe die Verbindung zum PC und versuche es erneut.',
+    'es':
+        'No se pudieron enviar los cambios. Comprueba la conexión al PC y vuelve a intentarlo.',
+  });
+
+  String get cronUnconfirmed => _localizedText(const {
+    'en':
+        'The PC did not confirm the change. Check the task list before trying again.',
+    'fr':
+        'Le PC n’a pas confirmé la modification. Vérifiez la liste avant de réessayer.',
+    'zh': '电脑未确认更改。请先查看任务列表，再决定是否重试。',
+    'ja': 'PC から変更の確認が届きません。再試行する前にタスク一覧を確認してください。',
+    'de':
+        'Der PC hat die Änderung nicht bestätigt. Prüfe vor einem neuen Versuch die Aufgabenliste.',
+    'es':
+        'El PC no ha confirmado el cambio. Revisa la lista antes de volver a intentarlo.',
+  });
+
+  String get cronNotSaved => _localizedText(const {
+    'en': 'The PC could not save the changes. Check the task and try again.',
+    'fr':
+        'Le PC n’a pas pu enregistrer les modifications. Vérifiez la tâche et réessayez.',
+    'zh': '电脑无法保存更改。请检查任务并重试。',
+    'ja': 'PC に変更を保存できませんでした。タスクを確認して再試行してください。',
+    'de':
+        'Der PC konnte die Änderungen nicht speichern. Prüfe die Aufgabe und versuche es erneut.',
+    'es':
+        'El PC no pudo guardar los cambios. Revisa la tarea y vuelve a intentarlo.',
+  });
+
   String get scheduledCancelRun => _localizedText(const {
     'en': 'Stop this run',
     'fr': 'Arrêter cette exécution',

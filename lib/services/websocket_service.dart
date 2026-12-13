@@ -1166,6 +1166,7 @@ class ConfigData {
   final List<Map<String, dynamic>> cronJobs;
   final String? cronJobsRevision;
   final bool cronJobsConflict;
+  final bool hasCronJobs;
 
   /// Ordered `"provider:model"` fallback chain for heavy tasks.
   final List<String> heavyChain;
@@ -1207,6 +1208,7 @@ class ConfigData {
     required this.cronJobs,
     this.cronJobsRevision,
     this.cronJobsConflict = false,
+    this.hasCronJobs = true,
     required this.heavyChain,
     required this.mediumChain,
     required this.aiHierarchyEnabled,
@@ -1272,9 +1274,15 @@ class ConfigData {
 
     final settings = readSettings(config);
     final cronJobsRevision = config['cron_jobs_revision'];
+    final rawJobs = config['cron_jobs'];
     return ConfigData(
       apiKeysSet: readKeysSet(config['api_keys_set']),
-      cronJobs: readJobs(config['cron_jobs']),
+      cronJobs: readJobs(rawJobs),
+      hasCronJobs:
+          rawJobs is List &&
+          rawJobs.every((job) => job is Map) &&
+          (!config.containsKey('cron_jobs_revision') ||
+              cronJobsRevision is String && cronJobsRevision.isNotEmpty),
       cronJobsRevision: cronJobsRevision is String ? cronJobsRevision : null,
       cronJobsConflict: config['cron_jobs_conflict'] == true,
       heavyChain: readChain(config['heavy_chain']),
@@ -4741,19 +4749,17 @@ class WebSocketService {
 
   /// Replace scheduled tasks only if the PC's editable list still matches the
   /// snapshot shown to the user. Older PCs don't advertise a revision.
-  void sendSetCronJobs(
+  bool sendSetCronJobs(
     List<Map<String, dynamic>> jobs, {
     String? expectedRevision,
+    String? writeId,
   }) {
-    if (expectedRevision == null) {
-      sendSetSetting('cron_jobs', jobs);
-      return;
-    }
-    _send({
+    return _send({
       'type': 'set_setting',
       'key': 'cron_jobs',
       'value': jobs,
-      'expected_cron_jobs_revision': expectedRevision,
+      'expected_cron_jobs_revision': ?expectedRevision,
+      'cron_write_id': ?writeId,
     });
   }
 
@@ -4787,7 +4793,7 @@ class WebSocketService {
   }
 
   void _reconcileScheduledStops(ConfigData data) {
-    if (_pendingScheduledStops.isEmpty || data.cronJobsRevision == '') return;
+    if (_pendingScheduledStops.isEmpty || !data.hasCronJobs) return;
     final reply = data.settings['cron_cancel_result'];
     for (final entry in _pendingScheduledStops.entries.toList()) {
       final stillRunning = data.cronJobs.any(

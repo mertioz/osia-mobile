@@ -753,10 +753,7 @@ class _SystemSettingsSectionState extends State<SystemSettingsSection> {
           onTap: () => _open(
             _CronScreen(
               wsService: widget.wsService,
-              jobs: config.cronJobs,
-              jobsRevision: config.cronJobsRevision,
-              runWindowSupported:
-                  config.settings['cron_run_window_supported'] == true,
+              initialConfig: config,
               timeFormat: _timeFormat,
               models: _models,
               currentModel:
@@ -2742,9 +2739,7 @@ class _ProviderRow extends StatelessWidget {
 /// snapshot they are based on.
 class _CronScreen extends StatefulWidget {
   final ws.WebSocketService wsService;
-  final List<Map<String, dynamic>> jobs;
-  final String? jobsRevision;
-  final bool runWindowSupported;
+  final ws.ConfigData initialConfig;
   // Current time format ('12h'/'24h'), resolved by the parent. Display-only:
   // the schedule strings saved to the PC stay canonical 24h.
   final String timeFormat;
@@ -2753,9 +2748,7 @@ class _CronScreen extends StatefulWidget {
   final String? currentProvider;
   const _CronScreen({
     required this.wsService,
-    required this.jobs,
-    required this.jobsRevision,
-    required this.runWindowSupported,
+    required this.initialConfig,
     required this.timeFormat,
     required this.models,
     required this.currentModel,
@@ -2767,42 +2760,73 @@ class _CronScreen extends StatefulWidget {
 }
 
 class _CronScreenState extends State<_CronScreen> {
-  late List<Map<String, dynamic>> _jobs;
-  late bool _runWindowSupported;
+  ws.ConfigData? _snapshot;
+  List<Map<String, dynamic>> get _jobs => _snapshot?.cronJobs ?? const [];
+  String? get _jobsRevision => _snapshot?.cronJobsRevision;
+  bool get _runWindowSupported =>
+      _snapshot?.settings['cron_run_window_supported'] == true;
   final _pendingStops = <String>{};
-  String? _jobsRevision;
+  String? _pendingWriteId;
+  Completer<String?>? _pendingWrite;
+  bool _fresh = false;
   StreamSubscription<ws.ConfigData>? _configSub;
   StreamSubscription<ws.ConnectionState>? _connSub;
 
   @override
   void initState() {
     super.initState();
-    // Deep-ish copy so edits don't mutate the parent's snapshot in place.
-    _jobs = widget.jobs.map((j) => Map<String, dynamic>.from(j)).toList();
-    _jobsRevision = widget.jobsRevision;
-    _runWindowSupported = widget.runWindowSupported;
+    if (widget.initialConfig.hasCronJobs) {
+      _snapshot = widget.initialConfig;
+      _fresh = widget.wsService.state == ws.ConnectionState.connected;
+    }
     _configSub = widget.wsService.configStream.listen((cfg) {
       if (!mounted) return;
+      // Partial settings and unavailable revisions are not empty task lists.
+      if (!cfg.hasCronJobs) {
+        if (cfg.settings.containsKey('cron_jobs') ||
+            cfg.cronJobsRevision == '') {
+          setState(() => _fresh = false);
+        }
+        return;
+      }
+      final write = cfg.settings['cron_write_result'];
+      if (write is Map &&
+          (_pendingWriteId == null || write['id'] != _pendingWriteId)) {
+        return;
+      }
       final receipt = cfg.settings['cron_cancel_result'];
       final rejected =
           receipt is Map &&
           receipt['ok'] == false &&
           _pendingStops.contains(receipt['occurrence_id']);
       setState(() {
-        _jobs = cfg.cronJobs.map((j) => Map<String, dynamic>.from(j)).toList();
-        _jobsRevision = cfg.cronJobsRevision;
-        _runWindowSupported = cfg.settings['cron_run_window_supported'] == true;
+        _snapshot = cfg;
+        _fresh = widget.wsService.state == ws.ConnectionState.connected;
         if (receipt is Map) _pendingStops.remove(receipt['occurrence_id']);
         _pendingStops.retainAll(
           _jobs.map((j) => j['active_occurrence_id']).whereType<String>(),
         );
       });
-      if (cfg.cronJobsConflict || rejected) _showCronConflict();
+      if (write is Map) {
+        final strings = OsiaL10n.of(context);
+        _finishWrite(
+          write['ok'] == true
+              ? null
+              : cfg.cronJobsConflict
+              ? strings.cronJobsConflict
+              : strings.cronNotSaved,
+        );
+      } else if (cfg.cronJobsConflict || rejected) {
+        _showCronConflict();
+      }
     });
     _connSub = widget.wsService.connectionStream.listen((state) {
+      if (!mounted) return;
+      setState(() => _fresh = false);
       if (state == ws.ConnectionState.connected) {
         _refreshServerState();
-      } else if (mounted) {
+      } else {
+        _finishWrite(OsiaL10n.of(context).cronUnconfirmed);
         setState(() => _pendingStops.clear());
       }
     });
@@ -2811,13 +2835,75 @@ class _CronScreenState extends State<_CronScreen> {
 
   @override
   void dispose() {
+    _finishWrite(null);
     _configSub?.cancel();
     _connSub?.cancel();
     super.dispose();
   }
 
-  void _persist() =>
-      widget.wsService.sendSetCronJobs(_jobs, expectedRevision: _jobsRevision);
+  void _finishWrite(String? error) {
+    final pending = _pendingWrite;
+    if (pending != null && !pending.isCompleted) pending.complete(error);
+  }
+
+  Future<String?> _persist(List<Map<String, dynamic>> candidate) async {
+    final strings = OsiaL10n.of(context);
+    if (!_fresh || widget.wsService.state != ws.ConnectionState.connected) {
+      _recoverConnection();
+      return strings.cronNotSent;
+    }
+    if (_pendingWrite != null) return strings.cronSaving;
+    final receipts = _snapshot?.settings['cron_write_receipts'] == true;
+    final id = receipts ? ws.WebSocketService.newClientRequestId() : null;
+    final pending = Completer<String?>();
+    setState(() {
+      _pendingWriteId = id;
+      _pendingWrite = pending;
+    });
+    try {
+      final sent = widget.wsService.sendSetCronJobs(
+        candidate,
+        expectedRevision: _jobsRevision,
+        writeId: id,
+      );
+      if (!sent) {
+        _recoverConnection();
+        return strings.cronNotSent;
+      }
+      if (id == null) {
+        // Older PCs only push a full config. Never promote the outgoing list
+        // to canonical state, even when the transport accepted the frame.
+        _refreshServerState();
+        return null;
+      }
+      return await pending.future.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {
+          if (mounted) {
+            setState(() => _fresh = false);
+            _refreshServerState();
+          }
+          return strings.cronUnconfirmed;
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _pendingWriteId = null;
+          _pendingWrite = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _submitList(List<Map<String, dynamic>> candidate) async {
+    final error = await _persist(candidate);
+    if (mounted && error != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
 
   void _showCronConflict() {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2837,13 +2923,13 @@ class _CronScreenState extends State<_CronScreen> {
   }
 
   void _toggle(int index, bool value) {
-    setState(() => _jobs[index]['enabled'] = value);
-    _persist();
+    final candidate = [..._jobs];
+    candidate[index] = {...candidate[index], 'enabled': value};
+    unawaited(_submitList(candidate));
   }
 
   void _delete(int index) {
-    setState(() => _jobs.removeAt(index));
-    _persist();
+    unawaited(_submitList([..._jobs]..removeAt(index)));
   }
 
   void _stopOccurrence(Map<String, dynamic> job) {
@@ -2867,10 +2953,28 @@ class _CronScreenState extends State<_CronScreen> {
     final existing = index != null ? _jobs[index] : null;
     final editRevision = _jobsRevision;
     final editWindowSupported = _runWindowSupported;
-    final result = await Navigator.of(context).push<Map<String, dynamic>>(
+    await Navigator.of(context).push<void>(
       slideFadeRoute(
         _CronEditScreen(
           initialJob: existing,
+          onSave: (job) async {
+            if (!mounted) return null;
+            if (editRevision != _jobsRevision ||
+                editWindowSupported != _runWindowSupported ||
+                (index != null &&
+                    (index >= _jobs.length ||
+                        _jobs[index]['id'] != existing?['id']))) {
+              _showCronConflict();
+              return null;
+            }
+            final candidate = [..._jobs];
+            if (index != null) {
+              candidate[index] = job;
+            } else {
+              candidate.add(job);
+            }
+            return _persist(candidate);
+          },
           timeFormat: widget.timeFormat,
           runWindowSupported: editWindowSupported,
           wsService: widget.wsService,
@@ -2880,22 +2984,6 @@ class _CronScreenState extends State<_CronScreen> {
         ),
       ),
     );
-    if (result == null || !mounted) return;
-    if (editRevision != _jobsRevision ||
-        editWindowSupported != _runWindowSupported ||
-        (index != null &&
-            (index >= _jobs.length || _jobs[index]['id'] != existing?['id']))) {
-      _showCronConflict();
-      return;
-    }
-    setState(() {
-      if (index != null) {
-        _jobs[index] = result;
-      } else {
-        _jobs.add(result);
-      }
-    });
-    _persist();
   }
 
   @override
@@ -2924,12 +3012,27 @@ class _CronScreenState extends State<_CronScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              if (_jobs.isEmpty)
+              if (!_fresh)
+                TextButton.icon(
+                  onPressed: _recoverConnection,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(strings.pcSettingsUnavailable),
+                )
+              else if (_pendingWrite != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    strings.cronSaving,
+                    style: TextStyle(color: palette.accent),
+                  ),
+                ),
+              if (_jobs.isEmpty && _fresh)
                 _EmptyHint(label: strings.cronEmpty, palette: palette)
               else
                 for (var i = 0; i < _jobs.length; i++) ...[
                   _CronRow(
                     job: _jobs[i],
+                    editable: _fresh && _pendingWrite == null,
                     palette: palette,
                     strings: strings,
                     timeFormat: widget.timeFormat,
@@ -2947,11 +3050,12 @@ class _CronScreenState extends State<_CronScreen> {
                   const SizedBox(height: 10),
                 ],
               const SizedBox(height: 6),
-              _AddButton(
-                label: strings.cronAddTask,
-                palette: palette,
-                onTap: () => _edit(),
-              ),
+              if (_fresh && _pendingWrite == null)
+                _AddButton(
+                  label: strings.cronAddTask,
+                  palette: palette,
+                  onTap: () => _edit(),
+                ),
             ],
           ),
         ),
@@ -2962,6 +3066,7 @@ class _CronScreenState extends State<_CronScreen> {
 
 class _CronRow extends StatelessWidget {
   final Map<String, dynamic> job;
+  final bool editable;
   final OsiaPalette palette;
   final OsiaStrings strings;
   final String timeFormat;
@@ -2973,6 +3078,7 @@ class _CronRow extends StatelessWidget {
   final VoidCallback onTap;
   const _CronRow({
     required this.job,
+    required this.editable,
     required this.palette,
     required this.strings,
     required this.timeFormat,
@@ -3002,7 +3108,7 @@ class _CronRow extends StatelessWidget {
       palette: palette,
       padding: EdgeInsets.zero,
       child: InkWell(
-        onTap: onTap,
+        onTap: editable ? onTap : null,
         borderRadius: BorderRadius.circular(18),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 6, 10),
@@ -3068,14 +3174,14 @@ class _CronRow extends StatelessWidget {
               if (job['active_occurrence_id'] is String)
                 IconButton(
                   icon: const Icon(Icons.stop_circle_outlined),
-                  onPressed: stopping ? null : onStop,
+                  onPressed: stopping || !editable ? null : onStop,
                   tooltip: stopping
                       ? strings.scheduledStopping
                       : strings.scheduledCancelRun,
                 ),
               Switch(
                 value: enabled,
-                onChanged: onToggle,
+                onChanged: editable ? onToggle : null,
                 activeTrackColor: palette.accent,
                 activeThumbColor: palette.isDark
                     ? palette.background
@@ -3084,7 +3190,7 @@ class _CronRow extends StatelessWidget {
                 inactiveThumbColor: palette.textMuted,
               ),
               IconButton(
-                onPressed: onDelete,
+                onPressed: editable ? onDelete : null,
                 tooltip: strings.delete,
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
@@ -3211,11 +3317,10 @@ Map<String, dynamic> buildCronJobForSettingsSave({
   return job;
 }
 
-/// Add / edit form for a single cron job. Returns the job map via
-/// `Navigator.pop`, or null on cancel. Composes the canonical schedule
-/// string the PC's `osia.cron` parser expects.
+/// Keep the draft in this route until the PC acknowledges the change.
 class _CronEditScreen extends StatefulWidget {
   final Map<String, dynamic>? initialJob;
+  final Future<String?> Function(Map<String, dynamic>) onSave;
   // Display-only time format ('12h'/'24h'); the picker still stores 24h.
   final String timeFormat;
   final bool runWindowSupported;
@@ -3227,6 +3332,7 @@ class _CronEditScreen extends StatefulWidget {
   final String? currentProvider;
   const _CronEditScreen({
     this.initialJob,
+    required this.onSave,
     required this.timeFormat,
     required this.runWindowSupported,
     required this.wsService,
@@ -3240,6 +3346,7 @@ class _CronEditScreen extends StatefulWidget {
 }
 
 class _CronEditScreenState extends State<_CronEditScreen> {
+  bool _saving = false;
   final TextEditingController _taskCtrl = TextEditingController();
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _intervalCtrl = TextEditingController(text: '5');
@@ -3518,7 +3625,8 @@ class _CronEditScreenState extends State<_CronEditScreen> {
     return 'every $n $unit';
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     final strings = OsiaL10n.of(context);
     final task = _taskCtrl.text.trim();
     final schedule = _composeSchedule();
@@ -3555,7 +3663,17 @@ class _CronEditScreenState extends State<_CronEditScreen> {
           ? {'start': _hmOfDay(_windowStart), 'end': _hmOfDay(_windowEnd)}
           : null;
     }
-    Navigator.of(context).pop(job);
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    setState(() => _saving = true);
+    final error = await widget.onSave(job);
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
   }
 
   @override
@@ -3570,122 +3688,125 @@ class _CronEditScreenState extends State<_CronEditScreen> {
         backgroundColor: palette.background,
         iconTheme: IconThemeData(color: palette.accent),
       ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!_instructionRedacted) ...[
-                _FieldLabel(strings.scheduledTitleLabel, palette),
-                const SizedBox(height: 8),
-                _OsiaTextField(
-                  controller: _titleCtrl,
-                  hint: strings.scheduledTitleLabel,
-                  palette: palette,
-                ),
-                const SizedBox(height: 16),
-              ],
-              _FieldLabel(strings.cronTaskLabel, palette),
+      body: AbsorbPointer(absorbing: _saving, child: _form(palette, strings)),
+    );
+  }
+
+  Widget _form(OsiaPalette palette, OsiaStrings strings) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!_instructionRedacted) ...[
+              _FieldLabel(strings.scheduledTitleLabel, palette),
               const SizedBox(height: 8),
-              if (_instructionRedacted)
-                _EmptyHint(
-                  label: strings.scheduledInstructionUnavailable,
-                  palette: palette,
-                )
-              else
-                _OsiaTextField(
-                  controller: _taskCtrl,
-                  hint: strings.cronTaskHint,
-                  palette: palette,
-                  maxLines: 3,
-                ),
-              const SizedBox(height: 20),
-              _FieldLabel(strings.cronType, palette),
-              const SizedBox(height: 8),
-              _SegmentedToggle(
-                labels: [strings.cronTypeRepeat, strings.cronTypeOnce],
-                index: _type == _CronType.repeat ? 0 : 1,
+              _OsiaTextField(
+                controller: _titleCtrl,
+                hint: strings.scheduledTitleLabel,
                 palette: palette,
-                onChanged: (i) => setState(
-                  () => _type = i == 0 ? _CronType.repeat : _CronType.once,
-                ),
               ),
-              const SizedBox(height: 20),
-              if (widget.initialJob?['timezone'] case final String zone
-                  when zone.isNotEmpty)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(strings.scheduledTimeZone),
-                  subtitle: Text(zone),
-                ),
-              if (_type == _CronType.repeat)
-                ..._buildRepeat(palette, strings)
-              else
-                ..._buildOnce(palette, strings),
-              if (widget.runWindowSupported) ...[
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(strings.cronRunWindow),
-                  subtitle: _limitStartHours
-                      ? Text(strings.cronRunWindowHelp)
-                      : null,
-                  value: _limitStartHours,
-                  onChanged: (value) =>
-                      setState(() => _limitStartHours = value),
-                ),
-                if (_limitStartHours) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _PickerButton(
-                          icon: Icons.access_time_rounded,
-                          label: strings.cronRunWindowStart,
-                          value: _formatCronTime(
-                            _hmOfDay(_windowStart),
-                            widget.timeFormat,
-                          ),
-                          palette: palette,
-                          onTap: () => _pickWindowTime(start: true),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _PickerButton(
-                          icon: Icons.access_time_rounded,
-                          label: strings.cronRunWindowEnd,
-                          value: _formatCronTime(
-                            _hmOfDay(_windowEnd),
-                            widget.timeFormat,
-                          ),
-                          palette: palette,
-                          onTap: () => _pickWindowTime(start: false),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-              const SizedBox(height: 24),
-              _buildModelField(palette, strings),
+              const SizedBox(height: 16),
+            ],
+            _FieldLabel(strings.cronTaskLabel, palette),
+            const SizedBox(height: 8),
+            if (_instructionRedacted)
+              _EmptyHint(
+                label: strings.scheduledInstructionUnavailable,
+                palette: palette,
+              )
+            else
+              _OsiaTextField(
+                controller: _taskCtrl,
+                hint: strings.cronTaskHint,
+                palette: palette,
+                maxLines: 3,
+              ),
+            const SizedBox(height: 20),
+            _FieldLabel(strings.cronType, palette),
+            const SizedBox(height: 8),
+            _SegmentedToggle(
+              labels: [strings.cronTypeRepeat, strings.cronTypeOnce],
+              index: _type == _CronType.repeat ? 0 : 1,
+              palette: palette,
+              onChanged: (i) => setState(
+                () => _type = i == 0 ? _CronType.repeat : _CronType.once,
+              ),
+            ),
+            const SizedBox(height: 20),
+            if (widget.initialJob?['timezone'] case final String zone
+                when zone.isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.scheduledTimeZone),
+                subtitle: Text(zone),
+              ),
+            if (_type == _CronType.repeat)
+              ..._buildRepeat(palette, strings)
+            else
+              ..._buildOnce(palette, strings),
+            if (widget.runWindowSupported) ...[
+              const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(strings.scheduledEnabled),
-                value: _enabled,
-                onChanged: (value) => setState(() => _enabled = value),
+                title: Text(strings.cronRunWindow),
+                subtitle: _limitStartHours
+                    ? Text(strings.cronRunWindowHelp)
+                    : null,
+                value: _limitStartHours,
+                onChanged: (value) => setState(() => _limitStartHours = value),
               ),
-              const SizedBox(height: 24),
-              _buildConversationField(palette, strings),
-              const SizedBox(height: 28),
-              _PrimaryButton(
-                label: strings.save,
-                onTap: _save,
-                palette: palette,
-              ),
+              if (_limitStartHours) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _PickerButton(
+                        icon: Icons.access_time_rounded,
+                        label: strings.cronRunWindowStart,
+                        value: _formatCronTime(
+                          _hmOfDay(_windowStart),
+                          widget.timeFormat,
+                        ),
+                        palette: palette,
+                        onTap: () => _pickWindowTime(start: true),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _PickerButton(
+                        icon: Icons.access_time_rounded,
+                        label: strings.cronRunWindowEnd,
+                        value: _formatCronTime(
+                          _hmOfDay(_windowEnd),
+                          widget.timeFormat,
+                        ),
+                        palette: palette,
+                        onTap: () => _pickWindowTime(start: false),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
-          ),
+            const SizedBox(height: 24),
+            _buildModelField(palette, strings),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(strings.scheduledEnabled),
+              value: _enabled,
+              onChanged: (value) => setState(() => _enabled = value),
+            ),
+            const SizedBox(height: 24),
+            _buildConversationField(palette, strings),
+            const SizedBox(height: 28),
+            _PrimaryButton(
+              label: _saving ? strings.cronSaving : strings.save,
+              onTap: _save,
+              palette: palette,
+            ),
+          ],
         ),
       ),
     );
