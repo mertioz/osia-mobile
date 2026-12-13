@@ -57,6 +57,54 @@ void main() {
     expect(message.keysSet, <String, bool>{'openai': true, 'mcp:github': true});
   });
 
+  test(
+    'legacy connector records keep public configuration without secrets',
+    () {
+      final old = {
+        'api_fallbacks': {'custom': 'test-only-private'},
+        'api_keys_set': {'one': true, 'two': 'test-only-private'},
+        'api_key_fallbacks_set': {
+          'one': [true, 'test-only-private', false],
+        },
+        'mobile_token': 'test-only-private',
+        'oauth_tokens': {'access': 'test-only-private'},
+        'mcp_servers': [
+          {
+            'id': 'calendar',
+            'enabled': true,
+            'token_env': 'CUSTOM_CREDENTIAL',
+            'env': {'SOME_VALUE': 'test-only-private'},
+            'headers': {'Authorization': 'test-only-private'},
+            'clientSecret': 'test-only-private',
+            'unrecognized': 'test-only-private',
+            'extra_env': {
+              'CUSTOM_CREDENTIAL': 'test-only-private',
+              'SERVICE_API_KEY': 'test-only-private',
+              'REGION': 'west',
+            },
+          },
+        ],
+      };
+      for (final input in [
+        old,
+        {'settings': old},
+      ]) {
+        final cfg = ConfigData.fromJson(input);
+        expect(jsonEncode(cfg.settings), isNot(contains('test-only-private')));
+        expect(cfg.settings['api_keys_set'], {'one': true, 'two': false});
+        expect(cfg.settings['api_key_fallbacks_set'], {
+          'one': [true, false, false],
+        });
+        final server = (cfg.settings['mcp_servers'] as List).single as Map;
+        expect(server['extra_env'], {'REGION': 'west'});
+        expect(server['enabled'], isTrue);
+        expect(server['token_env'], 'CUSTOM_CREDENTIAL');
+        expect(server['env'], isEmpty);
+      }
+      expect(jsonEncode(old), contains('test-only-private'));
+    },
+  );
+
   test('obsolete Mobile product controls are not reachable in current UI', () {
     final main = File('lib/main.dart').readAsStringSync();
     final chat = File('lib/screens/chat_screen.dart').readAsStringSync();

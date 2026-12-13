@@ -1252,8 +1252,14 @@ class ConfigData {
         final safe = Map<String, dynamic>.from(raw);
         for (final key in const <String>{
           'api_key_fallbacks',
+          'api_fallbacks',
           'api_keys',
           'mcp_tokens',
+          'oauth_tokens',
+          'mobile_token',
+          'relay_secret',
+          'webrtc_stun_urls',
+          'desktop_permission_decisions',
           // Retired Personal Browser keys are ignored if an older PC still
           // sends them in a configuration snapshot.
           'personal_browser_enabled',
@@ -1261,6 +1267,72 @@ class ConfigData {
           'personal_browser_instance_hint',
         }) {
           safe.remove(key);
+        }
+        // Older PCs can include private connector metadata. Never retain it
+        // in the read model or echo it during a later connector edit.
+        if (safe.containsKey('api_keys_set')) {
+          safe['api_keys_set'] = readKeysSet(safe['api_keys_set']);
+        }
+        final slots = safe['api_key_fallbacks_set'];
+        if (slots is Map) {
+          safe['api_key_fallbacks_set'] = <String, List<bool>>{
+            for (final entry in slots.entries)
+              if (entry.key is String && entry.value is List)
+                entry.key as String: [
+                  for (final value in entry.value as List) value == true,
+                ],
+          };
+        } else {
+          safe.remove('api_key_fallbacks_set');
+        }
+        final servers = safe['mcp_servers'];
+        if (servers is List) {
+          const publicFields = {
+            'id',
+            'name',
+            'transport',
+            'command',
+            'args',
+            'url',
+            'auth_type',
+            'enabled',
+            'token_env',
+            'extra_env',
+            'custom',
+            'hidden',
+            'temporarily_unavailable',
+            'oauth_no_dcr',
+            'oauth_scopes',
+            'oauth_token_endpoint_auth_method',
+            'oauth_issuer',
+            'oauth_authorization_endpoint',
+            'oauth_token_endpoint',
+          };
+          final sensitive = RegExp(
+            r'(?:^|[_-])(?:token|secret|password|passwd|api[_-]?key|authorization|cookie|private[_-]?key)$',
+            caseSensitive: false,
+          );
+          safe['mcp_servers'] = servers.whereType<Map>().map((server) {
+            final extra = server['extra_env'];
+            return <String, dynamic>{
+              for (final field in publicFields)
+                if (field != 'extra_env' && server.containsKey(field))
+                  field: server[field],
+              'env': <String, String>{},
+              if (extra is Map)
+                'extra_env': <String, String>{
+                  for (final entry in extra.entries)
+                    if (entry.key is String &&
+                        entry.value is String &&
+                        (entry.key as String).toLowerCase() !=
+                            server['token_env']?.toString().toLowerCase() &&
+                        !sensitive.hasMatch(entry.key as String))
+                      entry.key as String: entry.value as String,
+                },
+            };
+          }).toList();
+        } else {
+          safe.remove('mcp_servers');
         }
         return safe;
       }
