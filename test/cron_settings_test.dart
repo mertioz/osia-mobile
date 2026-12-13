@@ -109,6 +109,50 @@ Future<_CronSocket> _openCron(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'only canonical run states and PC wall times appear in a narrow list',
+    (tester) async {
+      final service = await _openCron(tester);
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final running = {
+        ..._original,
+        'active_occurrence_id': 'active-1',
+        'last_run_at': '2026-12-13T23:15',
+        'last_status': 'success_verified',
+        'next_start_at': '2026-12-14T08:30',
+      };
+      service.emitConfig('revision-1', [running]);
+      await tester.pumpAndSettle();
+      expect(find.text('Running · 12/13/2026 23:15'), findsOneWidget);
+      expect(find.text('Scheduled for · 12/14/2026 08:30'), findsOneWidget);
+      expect(find.textContaining(osiaStringsEn.cronCompleted), findsNothing);
+      expect(find.byTooltip(osiaStringsEn.scheduledCancelRun), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      service.emitConfig('revision-1', [
+        {
+          ..._original,
+          'last_status': 'outcome_unknown',
+          'last_run_at': '2026-02-31T23:15',
+        },
+        {
+          ..._newOnPc,
+          'last_status': 'PRIVATE_DIAGNOSTIC',
+          'last_run_at': 'PRIVATE_TIME',
+        },
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(osiaStringsEn.scheduledCancelRun), findsNothing);
+      expect(find.text(osiaStringsEn.cronUnknown), findsOneWidget);
+      expect(find.textContaining('PRIVATE_'), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(service.writes, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('a failed send never removes or switches a PC task locally', (
     tester,
   ) async {

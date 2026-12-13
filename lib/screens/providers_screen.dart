@@ -3104,6 +3104,53 @@ class _CronRow extends StatelessWidget {
       legacy ? strings.scheduledModelNotReported : strings.cronModelDefault,
     );
     final enabled = job['enabled'] == true;
+    final active = job['active_occurrence_id'] is String;
+    final lastRun = _cronWallTime(job['last_run_at'], strings, timeFormat);
+    final nextRun = _cronWallTime(job['next_start_at'], strings, timeFormat);
+    final status = active
+        ? (
+            stopping ? strings.scheduledStopping : strings.cronRunning,
+            palette.accent,
+            Icons.schedule_rounded,
+          )
+        : switch (job['last_status']) {
+            'success_verified' => (
+              strings.cronCompleted,
+              palette.success,
+              Icons.check_circle_outline_rounded,
+            ),
+            'failed' => (
+              strings.cronFailed,
+              palette.error,
+              Icons.error_outline_rounded,
+            ),
+            'user_cancelled' => (
+              strings.cronCancelled,
+              palette.textMuted,
+              Icons.cancel_outlined,
+            ),
+            'hard_safety_block' || 'blocked_verified' => (
+              strings.cronBlocked,
+              palette.error,
+              Icons.block_rounded,
+            ),
+            'outcome_unknown' || 'completed_unverified' => (
+              strings.cronUnknown,
+              palette.warning,
+              Icons.help_outline_rounded,
+            ),
+            _ => null,
+          };
+    final detail = TextStyle(
+      fontSize: 12.5,
+      height: 1.4,
+      color: palette.textMuted,
+    );
+    final heading = title.isNotEmpty
+        ? title
+        : task.isEmpty
+        ? strings.cronTaskHint
+        : task;
     return _OsiaCard(
       palette: palette,
       padding: EdgeInsets.zero,
@@ -3111,100 +3158,152 @@ class _CronRow extends StatelessWidget {
         onTap: editable ? onTap : null,
         borderRadius: BorderRadius.circular(18),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 6, 10),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title.isNotEmpty
-                          ? title
-                          : task.isEmpty
-                          ? strings.cronTaskHint
-                          : task,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      heading,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: task.isEmpty
-                            ? palette.textMuted
-                            : palette.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
                       ),
                     ),
-                    if (title.isNotEmpty && task.isNotEmpty && title != task)
-                      Text(
-                        task,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: palette.textMuted,
-                        ),
-                      ),
-                    const SizedBox(height: 3),
-                    Text(
-                      _cronSummary(schedule, strings, timeFormat),
-                      style: TextStyle(fontSize: 12, color: palette.accent),
+                  ),
+                  Semantics(
+                    label: '${strings.scheduledEnabled} · $heading',
+                    child: Switch(
+                      value: enabled,
+                      onChanged: editable ? onToggle : null,
+                      activeTrackColor: palette.accent,
+                      activeThumbColor: palette.foregroundOn(palette.accent),
+                      inactiveTrackColor: palette.border.withValues(alpha: 0.5),
+                      inactiveThumbColor: palette.textMuted,
                     ),
-                    if (job['run_window'] case {
-                      'start': final String start,
-                      'end': final String end,
-                    })
-                      Text(
-                        '${strings.cronRunWindow} · ${_formatCronTime(start, timeFormat)} – ${_formatCronTime(end, timeFormat)}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: palette.textMuted,
-                        ),
-                      ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${strings.model}: $modelLabel',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: palette.textMuted),
+                  ),
+                  IconButton(
+                    onPressed: editable ? onDelete : null,
+                    tooltip: strings.delete,
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 20,
+                      color: palette.textMuted,
                     ),
+                  ),
+                ],
+              ),
+              if (title.isNotEmpty && task.isNotEmpty && title != task) ...[
+                Text(
+                  task,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: detail,
+                ),
+                const SizedBox(height: 8),
+              ],
+              Text(
+                _cronSummary(schedule, strings, timeFormat),
+                style: detail.copyWith(
+                  color: palette.accent,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              if (job['run_window'] case {
+                'start': final String start,
+                'end': final String end,
+              })
+                Text(
+                  '${strings.cronRunWindow} · ${_formatCronTime(start, timeFormat)} – ${_formatCronTime(end, timeFormat)}',
+                  style: detail,
+                ),
+              Text(
+                '${strings.model} · $modelLabel',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: detail,
+              ),
+              if (status != null || nextRun != null) ...[
+                Divider(height: 20, thickness: 0.7, color: palette.border),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (status != null)
+                            Semantics(
+                              liveRegion: true,
+                              child: Row(
+                                children: [
+                                  Icon(status.$3, size: 15, color: status.$2),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      [status.$1, ?lastRun].join(' · '),
+                                      style: detail.copyWith(color: status.$2),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (nextRun != null)
+                            Text(
+                              '${strings.cronDue} · $nextRun',
+                              style: detail,
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (active)
+                      IconButton(
+                        icon: const Icon(Icons.stop_circle_outlined),
+                        color: palette.error,
+                        onPressed: stopping || !editable ? null : onStop,
+                        tooltip: stopping
+                            ? strings.scheduledStopping
+                            : strings.scheduledCancelRun,
+                      ),
                   ],
                 ),
-              ),
-              if (job['active_occurrence_id'] is String)
-                IconButton(
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  onPressed: stopping || !editable ? null : onStop,
-                  tooltip: stopping
-                      ? strings.scheduledStopping
-                      : strings.scheduledCancelRun,
-                ),
-              Switch(
-                value: enabled,
-                onChanged: editable ? onToggle : null,
-                activeTrackColor: palette.accent,
-                activeThumbColor: palette.isDark
-                    ? palette.background
-                    : Colors.white,
-                inactiveTrackColor: palette.border.withValues(alpha: 0.5),
-                inactiveThumbColor: palette.textMuted,
-              ),
-              IconButton(
-                onPressed: editable ? onDelete : null,
-                tooltip: strings.delete,
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  Icons.delete_outline_rounded,
-                  size: 20,
-                  color: palette.textMuted,
-                ),
-              ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Times from the PC are wall-clock values. Never convert them through the
+/// phone's time zone, which may be different while the owner is travelling.
+String? _cronWallTime(Object? raw, OsiaStrings strings, String timeFormat) {
+  if (raw is! String || !RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d$').hasMatch(raw)) {
+    return null;
+  }
+  final instant = DateTime.tryParse('${raw}Z');
+  if (instant == null || !instant.toIso8601String().startsWith(raw)) {
+    return null;
+  }
+  final date = _cronDate(instant.year, instant.month, instant.day, strings);
+  return '$date ${_formatCronTime(raw.substring(11), timeFormat)}';
+}
+
+String _cronDate(int y, int m, int d, OsiaStrings strings) {
+  final day = _d2(d);
+  final month = _d2(m);
+  final year = _d4(y);
+  return switch (strings.languageCode) {
+    'en' => '$month/$day/$year',
+    'de' => '$day.$month.$year',
+    'zh' || 'ja' => '$year/$month/$day',
+    _ => '$day/$month/$year',
+  };
 }
 
 Map<String, dynamic>? _cronModelFromRaw(Object? raw) {
@@ -4202,7 +4301,7 @@ String _cronSummary(String schedule, OsiaStrings s, String timeFormat) {
   if (spec == null) return schedule.trim().isEmpty ? '—' : schedule;
   if (spec.isOnce) {
     return s.cronOnce(
-      '${_d4(spec.year!)}-${_d2(spec.month!)}-${_d2(spec.day!)}',
+      _cronDate(spec.year!, spec.month!, spec.day!, s),
       _formatCronTime(_hm(spec.hour, spec.minute), timeFormat),
     );
   }
@@ -6243,7 +6342,10 @@ class _AddButton extends StatelessWidget {
         side: BorderSide(color: palette.border),
         padding: const EdgeInsets.symmetric(vertical: 13),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+          fontSize: 14.5,
+          fontWeight: FontWeight.w500,
+        ),
       ),
     );
   }

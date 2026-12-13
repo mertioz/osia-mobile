@@ -1398,6 +1398,69 @@ class OsiaStrings {
     'es': 'Activar tarea',
   });
 
+  String get cronRunning => _localizedText(const {
+    'en': 'Running',
+    'fr': 'En cours',
+    'zh': '运行中',
+    'ja': '実行中',
+    'de': 'Läuft',
+    'es': 'En curso',
+  });
+
+  String get cronDue => _localizedText(const {
+    'en': 'Scheduled for',
+    'fr': 'Départ prévu',
+    'zh': '计划执行',
+    'ja': '実行予定',
+    'de': 'Geplanter Start',
+    'es': 'Inicio previsto',
+  });
+
+  String get cronCompleted => _localizedText(const {
+    'en': 'Completed',
+    'fr': 'Terminée',
+    'zh': '已完成',
+    'ja': '完了',
+    'de': 'Abgeschlossen',
+    'es': 'Completada',
+  });
+
+  String get cronFailed => _localizedText(const {
+    'en': 'Failed',
+    'fr': 'Échec',
+    'zh': '失败',
+    'ja': '失敗',
+    'de': 'Fehlgeschlagen',
+    'es': 'Fallida',
+  });
+
+  String get cronCancelled => _localizedText(const {
+    'en': 'Cancelled',
+    'fr': 'Annulée',
+    'zh': '已取消',
+    'ja': 'キャンセル済み',
+    'de': 'Abgebrochen',
+    'es': 'Cancelada',
+  });
+
+  String get cronBlocked => _localizedText(const {
+    'en': 'Blocked',
+    'fr': 'Bloquée',
+    'zh': '已阻止',
+    'ja': 'ブロックされました',
+    'de': 'Blockiert',
+    'es': 'Bloqueada',
+  });
+
+  String get cronUnknown => _localizedText(const {
+    'en': 'Result unconfirmed',
+    'fr': 'Résultat non confirmé',
+    'zh': '结果未确认',
+    'ja': '結果未確認',
+    'de': 'Ergebnis unbestätigt',
+    'es': 'Resultado sin confirmar',
+  });
+
   String get cronSaving => _localizedText(const {
     'en': 'Saving on the PC…',
     'fr': 'Enregistrement sur le PC…',
@@ -2471,7 +2534,7 @@ const OsiaStrings osiaStringsEn = OsiaStrings(
   catPersonalitySkillsSub: "OSIA's identity and custom skills",
   cronTitle: 'Scheduled Tasks',
   cronSubtitle:
-      'Have OSIA run a task on its own at set times — a daily summary, an hourly check. Write it in plain language and pick a repeating interval or a one-time date.',
+      'Choose a one-time or repeating task. Times use the PC’s local clock.',
   cronEmpty: 'No scheduled tasks yet.',
   cronAddTask: 'Add a task',
   cronEditTask: 'Edit task',
@@ -2496,7 +2559,7 @@ const OsiaStrings osiaStringsEn = OsiaStrings(
   cronRunWindowStart: 'From',
   cronRunWindowEnd: 'Until',
   cronRunWindowInvalid: 'Choose different start and end times.',
-  cronModelDefault: 'Default/current model',
+  cronModelDefault: 'Current model',
   cronModelInvalid: 'Choose a valid model.',
   cronEveryMinutesTemplate: 'Every {n} min',
   cronEveryHoursTemplate: 'Every {n} h',
@@ -2897,7 +2960,7 @@ const OsiaStrings osiaStringsFr = OsiaStrings(
   catPersonalitySkillsSub: "L'identité d'OSIA et ses skills personnalisés",
   cronTitle: 'Tâches planifiées',
   cronSubtitle:
-      'Laissez OSIA exécuter une tâche toute seule à des moments définis — un résumé quotidien, une vérification horaire. Décrivez-la en langage clair et choisissez un intervalle récurrent ou une date unique.',
+      'Choisissez une exécution unique ou récurrente. Les horaires sont ceux du PC.',
   cronEmpty: 'Aucune tâche planifiée pour le moment.',
   cronAddTask: 'Ajouter une tâche',
   cronEditTask: 'Modifier la tâche',
@@ -2922,7 +2985,7 @@ const OsiaStrings osiaStringsFr = OsiaStrings(
   cronRunWindowStart: 'De',
   cronRunWindowEnd: 'Jusqu’à',
   cronRunWindowInvalid: 'Choisissez des heures de début et de fin différentes.',
-  cronModelDefault: 'Modèle par défaut/actuel',
+  cronModelDefault: 'Modèle actuel',
   cronModelInvalid: 'Choisissez un modèle valide.',
   cronEveryMinutesTemplate: 'Toutes les {n} min',
   cronEveryHoursTemplate: 'Toutes les {n} h',
@@ -3302,7 +3365,7 @@ const OsiaStrings osiaStringsZh = OsiaStrings(
   catPersonalitySkills: '个性与技能',
   catPersonalitySkillsSub: 'OSIA 的身份与自定义技能',
   cronTitle: '定时任务',
-  cronSubtitle: '让 OSIA 在设定的时间自动运行任务——例如每日摘要或每小时检查。用自然语言描述它，并选择重复间隔或一次性日期。',
+  cronSubtitle: '设置单次或重复任务。所有时间均为电脑本地时间。',
   cronEmpty: '暂无定时任务。',
   cronAddTask: '添加任务',
   cronEditTask: '编辑任务',
@@ -3325,7 +3388,7 @@ const OsiaStrings osiaStringsZh = OsiaStrings(
   cronRunWindowStart: '开始',
   cronRunWindowEnd: '结束',
   cronRunWindowInvalid: '请选择不同的开始和结束时间。',
-  cronModelDefault: '默认/当前模型',
+  cronModelDefault: '当前模型',
   cronModelInvalid: '请选择有效模型。',
   cronEveryMinutesTemplate: '每 {n} 分钟',
   cronEveryHoursTemplate: '每 {n} 小时',
@@ -3699,8 +3762,7 @@ const OsiaStrings osiaStringsJa = OsiaStrings(
   catPersonalitySkills: '個性とスキル',
   catPersonalitySkillsSub: 'OSIA のアイデンティティとカスタムスキル',
   cronTitle: 'スケジュールタスク',
-  cronSubtitle:
-      '設定した時刻に OSIA がタスクを自動で実行します（毎日の要約や毎時のチェックなど）。タスクは平易な言葉で書き、繰り返す間隔または一度きりの日付を選びます。',
+  cronSubtitle: '1 回限りまたは繰り返し実行するタスクを設定します。時刻は PC の現地時間です。',
   cronEmpty: 'スケジュールタスクはまだありません。',
   cronAddTask: 'タスクを追加',
   cronEditTask: 'タスクを編集',
@@ -3723,7 +3785,7 @@ const OsiaStrings osiaStringsJa = OsiaStrings(
   cronRunWindowStart: '開始',
   cronRunWindowEnd: '終了',
   cronRunWindowInvalid: '開始と終了には異なる時刻を選択してください。',
-  cronModelDefault: 'デフォルト/現在のモデル',
+  cronModelDefault: '現在のモデル',
   cronModelInvalid: '有効なモデルを選択してください。',
   cronEveryMinutesTemplate: '{n} 分ごと',
   cronEveryHoursTemplate: '{n} 時間ごと',
@@ -4126,7 +4188,7 @@ const OsiaStrings osiaStringsDe = OsiaStrings(
   catPersonalitySkillsSub: 'OSIAs Identität und eigene Skills',
   cronTitle: 'Geplante Aufgaben',
   cronSubtitle:
-      'Lassen Sie OSIA eine Aufgabe zu festgelegten Zeiten von selbst ausführen — eine tägliche Zusammenfassung, eine stündliche Prüfung. Beschreiben Sie sie in einfacher Sprache und wählen Sie ein wiederkehrendes Intervall oder ein einmaliges Datum.',
+      'Einmalige und wiederkehrende Aufgaben verwenden die Ortszeit des PCs.',
   cronEmpty: 'Noch keine geplanten Aufgaben.',
   cronAddTask: 'Aufgabe hinzufügen',
   cronEditTask: 'Aufgabe bearbeiten',
@@ -4151,7 +4213,7 @@ const OsiaStrings osiaStringsDe = OsiaStrings(
   cronRunWindowStart: 'Von',
   cronRunWindowEnd: 'Bis',
   cronRunWindowInvalid: 'Wählen Sie unterschiedliche Start- und Endzeiten.',
-  cronModelDefault: 'Standard-/aktuelles Modell',
+  cronModelDefault: 'Aktuelles Modell',
   cronModelInvalid: 'Wählen Sie ein gültiges Modell.',
   cronEveryMinutesTemplate: 'Alle {n} Min',
   cronEveryHoursTemplate: 'Alle {n} Std',
@@ -4557,7 +4619,7 @@ const OsiaStrings osiaStringsEs = OsiaStrings(
   catPersonalitySkillsSub: 'La identidad de OSIA y sus skills personalizados',
   cronTitle: 'Tareas programadas',
   cronSubtitle:
-      'Deja que OSIA ejecute una tarea por su cuenta a horas fijas — un resumen diario, una comprobación cada hora. Descríbela en lenguaje natural y elige un intervalo recurrente o una fecha única.',
+      'Elige una tarea única o periódica. Se usa la hora local del PC.',
   cronEmpty: 'Aún no hay tareas programadas.',
   cronAddTask: 'Añadir una tarea',
   cronEditTask: 'Editar tarea',
@@ -4582,7 +4644,7 @@ const OsiaStrings osiaStringsEs = OsiaStrings(
   cronRunWindowStart: 'Desde',
   cronRunWindowEnd: 'Hasta',
   cronRunWindowInvalid: 'Elige horas de inicio y fin diferentes.',
-  cronModelDefault: 'Modelo predeterminado/actual',
+  cronModelDefault: 'Modelo actual',
   cronModelInvalid: 'Elige un modelo válido.',
   cronEveryMinutesTemplate: 'Cada {n} min',
   cronEveryHoursTemplate: 'Cada {n} h',
