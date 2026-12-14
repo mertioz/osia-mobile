@@ -3290,20 +3290,8 @@ String? _cronWallTime(Object? raw, OsiaStrings strings, String timeFormat) {
   if (instant == null || !instant.toIso8601String().startsWith(raw)) {
     return null;
   }
-  final date = _cronDate(instant.year, instant.month, instant.day, strings);
+  final date = strings.shortDate(instant.year, instant.month, instant.day);
   return '$date ${_formatCronTime(raw.substring(11), timeFormat)}';
-}
-
-String _cronDate(int y, int m, int d, OsiaStrings strings) {
-  final day = _d2(d);
-  final month = _d2(m);
-  final year = _d4(y);
-  return switch (strings.languageCode) {
-    'en' => '$month/$day/$year',
-    'de' => '$day.$month.$year',
-    'zh' || 'ja' => '$year/$month/$day',
-    _ => '$day/$month/$year',
-  };
 }
 
 Map<String, dynamic>? _cronModelFromRaw(Object? raw) {
@@ -4301,7 +4289,7 @@ String _cronSummary(String schedule, OsiaStrings s, String timeFormat) {
   if (spec == null) return schedule.trim().isEmpty ? '—' : schedule;
   if (spec.isOnce) {
     return s.cronOnce(
-      _cronDate(spec.year!, spec.month!, spec.day!, s),
+      s.shortDate(spec.year!, spec.month!, spec.day!),
       _formatCronTime(_hm(spec.hour, spec.minute), timeFormat),
     );
   }

@@ -1520,6 +1520,18 @@ class MemorySnapshot {
   }
 }
 
+/// A lost connection or an older PC without write receipts cannot prove
+/// whether a mutation took effect. Never automatically resubmit it.
+enum MemoryWriteResult {
+  confirmed,
+  notSent,
+  unconfirmed,
+  conflict,
+  invalid,
+  secretRejected,
+  failed,
+}
+
 /// Validation/storage error from the PC memory store.
 class MemoryErrorMessage {
   final String code;
@@ -4910,24 +4922,88 @@ class WebSocketService {
 
   /// Ask the PC for the authoritative local-memory snapshot. The reply arrives
   /// on [memoryStream] as a [MemorySnapshot].
-  void requestMemory() {
-    _send({'type': 'get_memory'});
+  bool requestMemory() {
+    return _state == ConnectionState.connected && _send({'type': 'get_memory'});
   }
 
-  /// Create or update one memory entry through the PC's MemoryStore.
-  void upsertMemory(Map<String, dynamic> entry) {
-    _send({'type': 'upsert_memory', 'entry': entry});
+  final _memoryWrites =
+      <String, ({String operation, Completer<MemoryWriteResult> result})>{};
+
+  Future<MemoryWriteResult> _writeMemory(
+    String operation,
+    Map<String, dynamic> fields,
+    DateTime? expectedUpdatedAt,
+  ) async {
+    if (_disposed || _state != ConnectionState.connected) {
+      return MemoryWriteResult.notSent;
+    }
+    final id = newClientRequestId();
+    final result = Completer<MemoryWriteResult>();
+    _memoryWrites[id] = (operation: operation, result: result);
+    try {
+      if (!_send({
+        'type': operation,
+        'memory_write_id': id,
+        'expected_updated_at': ?expectedUpdatedAt?.toUtc().toIso8601String(),
+        ...fields,
+      })) {
+        return MemoryWriteResult.notSent;
+      }
+      return await result.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => MemoryWriteResult.unconfirmed,
+      );
+    } finally {
+      _memoryWrites.remove(id);
+    }
   }
 
-  /// Delete one memory entry by id.
-  void deleteMemory(String id) {
-    _send({'type': 'delete_memory', 'id': id});
+  void _resolveMemoryWrite(Map<String, dynamic> frame) {
+    final id = frame['memory_write_id'];
+    final pending = _memoryWrites[id];
+    if (pending == null ||
+        frame['operation'] != pending.operation ||
+        pending.result.isCompleted) {
+      return;
+    }
+    final result = frame['type'] == 'memory_write_result'
+        ? (frame['ok'] == true
+              ? MemoryWriteResult.confirmed
+              : MemoryWriteResult.unconfirmed)
+        : switch (frame['code']) {
+            'conflict' || 'not_found' => MemoryWriteResult.conflict,
+            'secret_rejected' => MemoryWriteResult.secretRejected,
+            'validation_error' => MemoryWriteResult.invalid,
+            'storage_error' => MemoryWriteResult.failed,
+            _ => MemoryWriteResult.unconfirmed,
+          };
+    _memoryWrites.remove(id);
+    pending.result.complete(result);
   }
 
-  /// Clear every local memory entry on the PC after UI confirmation.
-  void clearMemory() {
-    _send({'type': 'clear_memory'});
+  void _clearMemorySession() {
+    _memorySnapshot = null;
+    for (final request in _memoryWrites.values) {
+      if (!request.result.isCompleted) {
+        request.result.complete(MemoryWriteResult.unconfirmed);
+      }
+    }
+    _memoryWrites.clear();
   }
+
+  /// New entries have no previous revision. Edits use the version the user saw.
+  Future<MemoryWriteResult> upsertMemory(
+    Map<String, dynamic> entry, {
+    DateTime? expectedUpdatedAt,
+  }) => _writeMemory('upsert_memory', {'entry': entry}, expectedUpdatedAt);
+
+  Future<MemoryWriteResult> deleteMemory(
+    String id, {
+    DateTime? expectedUpdatedAt,
+  }) => _writeMemory('delete_memory', {'id': id}, expectedUpdatedAt);
+
+  Future<MemoryWriteResult> clearMemory({DateTime? expectedUpdatedAt}) =>
+      _writeMemory('clear_memory', const {}, expectedUpdatedAt);
 
   /// Ask the PC for a compact id+title list of stored conversations, to fill
   /// the cron editor's "linked conversation" picker (WOR-24). The reply arrives
@@ -5714,6 +5790,7 @@ class WebSocketService {
 
   void _setState(ConnectionState newState) {
     if (newState != ConnectionState.connected) {
+      _clearMemorySession();
       _scheduledStopsToRetry.addAll(_pendingScheduledStops.keys);
     }
     if (newState != ConnectionState.connected) _failChatStatusRequests();
@@ -8505,23 +8582,35 @@ class WebSocketService {
           if (!_apiKeysCtrl.isClosed) _apiKeysCtrl.add(keysMsg);
         case 'memory':
         case 'memory_updated':
-          // Local memory snapshots. Own stream, same rationale as config.
+          if (_state != ConnectionState.connected) return;
           final rawMemory = json['memory'];
-          if (rawMemory is Map) {
+          if (rawMemory is Map &&
+              (rawMemory['schema_version'] ?? 1) == 1 &&
+              rawMemory['entries'] is List &&
+              (rawMemory['entries'] as List).every((item) => item is Map)) {
+            final current = _memorySnapshot?.updatedAt;
+            final stamp = DateTime.tryParse(rawMemory['updated_at']?.toString() ?? '');
+            if (current != null && (stamp == null || stamp.isBefore(current))) {
+              return;
+            }
             final snapshot = MemorySnapshot.fromJson(
               rawMemory.cast<String, dynamic>(),
             );
             _memorySnapshot = snapshot;
-            debugPrint(
-              '[OSIA WS] $type received: ${snapshot.entries.length} entries',
-            );
             if (!_memoryCtrl.isClosed) _memoryCtrl.add(snapshot);
-          } else {
-            debugPrint('[OSIA WS] $type message had no memory payload');
+          } else if (!_memoryErrorCtrl.isClosed) {
+            _memoryErrorCtrl.add(
+              const MemoryErrorMessage(code: 'invalid_snapshot', message: ''),
+            );
           }
+        case 'memory_write_result':
+          _resolveMemoryWrite(json);
         case 'memory_error':
+          if (json.containsKey('memory_write_id')) {
+            _resolveMemoryWrite(json);
+            return;
+          }
           final err = MemoryErrorMessage.fromJson(json);
-          debugPrint('[OSIA WS] memory_error ${err.code}');
           if (!_memoryErrorCtrl.isClosed) _memoryErrorCtrl.add(err);
         case 'heartbeat_data':
           // Live system metrics. Own [heartbeatStream], same rationale.
