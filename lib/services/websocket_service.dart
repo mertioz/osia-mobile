@@ -639,11 +639,14 @@ class OsiaModel {
   final bool selectable;
   final String catalogueSource;
   final String availability;
+  final int? contextWindow;
+  final bool? toolCalls;
   final List<OsiaModelReasoningOption> reasoningOptions;
   final String selectedReasoning;
 
+  bool get isLocal => provider == 'ollama' || provider == 'lmstudio';
   bool get visibleInPicker =>
-      selectable || (provider == 'ollama' && availability == 'installed');
+      selectable || (isLocal && availability == 'installed');
 
   const OsiaModel({
     required this.id,
@@ -654,6 +657,8 @@ class OsiaModel {
     this.selectable = true,
     this.catalogueSource = '',
     this.availability = '',
+    this.contextWindow,
+    this.toolCalls,
     this.reasoningOptions = const [],
     this.selectedReasoning = 'auto',
   });
@@ -676,6 +681,9 @@ class OsiaModel {
       final desc = m['description']?.toString();
       final provider = (m['providerId'] ?? m['provider'])?.toString();
       final rawModalities = m['inputModalities'];
+      final facts = m['capabilities'];
+      final contextWindow = facts is Map ? facts['context_window'] : null;
+      final toolCalls = facts is Map ? facts['tool_calls'] : null;
       final modalities = rawModalities is List
           ? rawModalities
                 .map((value) => value.toString().trim().toLowerCase())
@@ -704,9 +712,16 @@ class OsiaModel {
         description: desc,
         provider: provider,
         inputModalities: modalities,
-        selectable: m['selectable'] != false && m['usable'] != false,
+        selectable:
+            m['selectable'] != false &&
+            m['usable'] != false &&
+            m['availability'] != 'installed',
         catalogueSource: (m['source'] ?? '').toString(),
         availability: (m['availability'] ?? '').toString(),
+        contextWindow: contextWindow is int && contextWindow > 0
+            ? contextWindow
+            : null,
+        toolCalls: toolCalls is bool ? toolCalls : null,
         reasoningOptions: options,
         selectedReasoning: (reasoning['selected'] ?? 'auto')
             .toString()

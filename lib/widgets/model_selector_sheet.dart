@@ -435,6 +435,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
     'groq': 'GROQCLOUD',
     'xai': 'GROK / XAI',
     'ollama': 'LOCAL',
+    'lmstudio': 'LM STUDIO',
     'deepseek': 'DEEPSEEK',
     'mistral': 'MISTRAL',
     'openrouter': 'OPENROUTER',
@@ -475,6 +476,13 @@ class _ModelTile extends StatelessWidget {
     final reasoningId = _selectedReasoningId(reasoningOptions);
     final reasoningOption = _findReasoningOption(reasoningOptions, reasoningId);
     final showChip = reasoningOption != null && !reasoningOption.isDefault;
+    final localDetails = model.isLocal
+        ? strings.localModelDetails(
+            model.contextWindow,
+            model.inputModalities.contains('image'),
+            model.toolCalls == true,
+          )
+        : '';
     final showReasoningControl =
         model.selectable &&
         reasoningReady &&
@@ -524,6 +532,14 @@ class _ModelTile extends StatelessWidget {
                     if (!model.selectable)
                       Text(
                         strings.modelUnavailableOnPc,
+                        style: TextStyle(
+                          color: palette.textMuted,
+                          fontSize: 11.5,
+                        ),
+                      )
+                    else if (localDetails.isNotEmpty)
+                      Text(
+                        localDetails,
                         style: TextStyle(
                           color: palette.textMuted,
                           fontSize: 11.5,

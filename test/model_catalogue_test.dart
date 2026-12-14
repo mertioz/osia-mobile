@@ -31,6 +31,35 @@ class _InitialSyncService extends ws.WebSocketService {
 
 void main() {
   group('sanitized model catalogue parsing', () {
+    test(
+      'local capabilities come from the PC and offline models stay disabled',
+      () {
+        for (final provider in ['ollama', 'lmstudio']) {
+          final installed = ws.OsiaModel.fromJson({
+            'id': 'example',
+            'providerId': provider,
+            'availability': 'installed',
+            'capabilities': {'context_window': -1, 'tool_calls': 'yes'},
+          });
+          expect(installed.visibleInPicker, isTrue);
+          expect(installed.selectable, isFalse);
+          expect(installed.contextWindow, isNull);
+          expect(installed.toolCalls, isNull);
+          final loaded = ws.OsiaModel.fromJson({
+            'id': 'example',
+            'providerId': provider,
+            'availability': 'listed',
+            'inputModalities': ['text', 'image'],
+            'capabilities': {'context_window': 8192, 'tool_calls': true},
+          });
+          expect(loaded.contextWindow, 8192);
+          expect(loaded.toolCalls, isTrue);
+          expect(loaded.selectable, isTrue);
+          expect(loaded.isLocal, isTrue);
+        }
+      },
+    );
+
     test('first authenticated ack requests account and catalogue once', () {
       final service = _InitialSyncService();
       addTearDown(service.dispose);
@@ -406,7 +435,14 @@ void main() {
           models: [
             ws.OsiaModel(id: 'gpt-a', label: 'GPT A', provider: 'openai'),
             ws.OsiaModel(id: 'gpt-b', label: 'GPT B', provider: 'openai'),
-            ws.OsiaModel(id: 'llama', label: 'Llama', provider: 'ollama'),
+            ws.OsiaModel(
+              id: 'llama',
+              label: 'Llama',
+              provider: 'ollama',
+              contextWindow: 8192,
+              inputModalities: ['text', 'image'],
+              toolCalls: true,
+            ),
             ws.OsiaModel(
               id: 'lmstudio/model',
               label: 'Installed in LM Studio',
@@ -452,6 +488,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('provider:ollama')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('model:ollama:llama')), findsOneWidget);
+      expect(find.text('8192 tokens · Images · Tools'), findsOneWidget);
       expect(find.byKey(const ValueKey('model:openai:gpt-a')), findsNothing);
       expect(find.text('Unavailable on the PC'), findsOneWidget);
       await tester.tap(find.text('Installed in LM Studio'));

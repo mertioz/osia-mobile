@@ -856,6 +856,22 @@ class OsiaStrings {
     _ => 'PC settings are unavailable. Please retry.',
   };
 
+  String localModelDetails(int? context, bool images, bool tools) {
+    final labels = switch (languageCode) {
+      'fr' => ('jetons', 'Images', 'Outils'),
+      'zh' => ('个词元', '图像', '工具'),
+      'ja' => ('トークン', '画像', 'ツール'),
+      'de' => ('Token', 'Bilder', 'Werkzeuge'),
+      'es' => ('tokens', 'Imágenes', 'Herramientas'),
+      _ => ('tokens', 'Images', 'Tools'),
+    };
+    return [
+      if (context != null) '$context ${labels.$1}',
+      if (images) labels.$2,
+      if (tools) labels.$3,
+    ].join(' · ');
+  }
+
   String get modelUnavailableOnPc => switch (languageCode) {
     'fr' => 'Indisponible sur le PC',
     'zh' => '电脑端不可用',
