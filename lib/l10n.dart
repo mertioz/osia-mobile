@@ -1578,6 +1578,172 @@ class OsiaStrings {
     'es': 'Quitar documento',
   });
 
+  String get attachmentHeading => _localizedText(const {
+    'en': 'selected attachments',
+    'fr': 'pièces jointes sélectionnées',
+    'de': 'ausgewählte Anhänge',
+    'es': 'archivos seleccionados',
+    'ja': '件の添付ファイル',
+    'zh': '个已选附件',
+  });
+
+  String get attachmentRemove => _localizedText(const {
+    'en': 'Remove',
+    'fr': 'Retirer',
+    'de': 'Entfernen',
+    'es': 'Quitar',
+    'ja': '削除',
+    'zh': '移除',
+  });
+
+  String get attachmentClear => _localizedText(const {
+    'en': 'Clear',
+    'fr': 'Tout retirer',
+    'de': 'Alle entfernen',
+    'es': 'Quitar todo',
+    'ja': 'すべて削除',
+    'zh': '全部移除',
+  });
+
+  String get attachmentHashing => _localizedText(const {
+    'en': 'Checking files…',
+    'fr': 'Contrôle des fichiers…',
+    'de': 'Dateien werden geprüft…',
+    'es': 'Comprobando archivos…',
+    'ja': 'ファイルを確認中…',
+    'zh': '正在检查文件…',
+  });
+
+  String get attachmentWait => _localizedText(const {
+    'en': 'Waiting for the PC…',
+    'fr': 'En attente du PC…',
+    'de': 'Warten auf den PC…',
+    'es': 'Esperando al PC…',
+    'ja': 'PC の応答を待っています…',
+    'zh': '正在等待电脑…',
+  });
+
+  String get attachmentCancelFirst => _localizedText(const {
+    'en': 'Cancel the upload first.',
+    'fr': 'Annulez d’abord l’envoi.',
+    'de': 'Brich zuerst den Upload ab.',
+    'es': 'Cancela primero la carga.',
+    'ja': '先にアップロードを中止してください。',
+    'zh': '请先取消上传。',
+  });
+
+  String get attachmentCanceled => _localizedText(const {
+    'en': 'Upload canceled',
+    'fr': 'Envoi annulé',
+    'de': 'Upload abgebrochen',
+    'es': 'Carga cancelada',
+    'ja': '送信を中止しました',
+    'zh': '上传已取消',
+  });
+
+  String get turnNotAccepted => _localizedText(const {
+    'en':
+        'The PC could not accept this message. Check the conversation and try again.',
+    'fr':
+        'Le PC n’a pas pu accepter le message. Vérifiez la conversation et réessayez.',
+    'de':
+        'Der PC konnte die Nachricht nicht annehmen. Prüfe den Chat und versuche es erneut.',
+    'es':
+        'El PC no pudo aceptar el mensaje. Revisa la conversación e inténtalo de nuevo.',
+    'ja': 'PC がメッセージを受け取れませんでした。会話を確認して再試行してください。',
+    'zh': '电脑未能接收此消息。请检查对话后重试。',
+  });
+
+  String get attachmentRetry => _localizedText(const {
+    'en': 'Upload failed. Try sending again.',
+    'fr': 'Échec de l’envoi. Réessayez.',
+    'de': 'Upload fehlgeschlagen. Noch einmal senden.',
+    'es': 'Error de carga. Vuelve a enviarlo.',
+    'ja': '送信できません。もう一度お試しください。',
+    'zh': '上传失败，请重新发送。',
+  });
+
+  String get attachmentChanged => _localizedText(const {
+    'en': 'The file changed or is missing. Remove it and select it again.',
+    'fr':
+        'Le fichier a changé ou est introuvable. Retirez-le et sélectionnez-le à nouveau.',
+    'de':
+        'Datei geändert oder nicht gefunden. Entferne sie und wähle sie erneut aus.',
+    'es':
+        'El archivo cambió o no está disponible. Quítalo y selecciónalo de nuevo.',
+    'ja': 'ファイルが変更されたか見つかりません。削除して選び直してください。',
+    'zh': '文件已更改或找不到。请移除后重新选择。',
+  });
+
+  String get attachmentConnection => _localizedText(const {
+    'en': 'Check the connection to the PC and try again. Your draft was kept.',
+    'fr':
+        'Vérifiez la connexion au PC et réessayez. Le brouillon est conservé.',
+    'de':
+        'Prüfe die PC-Verbindung und versuche es erneut. Dein Entwurf bleibt erhalten.',
+    'es':
+        'Comprueba la conexión al PC y vuelve a intentarlo. Se conservó tu borrador.',
+    'ja': 'PC との接続を確認してやり直してください。下書きは保持されています。',
+    'zh': '请检查电脑连接并重试。草稿已保留。',
+  });
+
+  String get attachmentDuplicate => _localizedText(const {
+    'en': 'Duplicate files were ignored.',
+    'fr': 'Les fichiers en double ont été ignorés.',
+    'de': 'Doppelte Dateien wurden ignoriert.',
+    'es': 'Se omitieron los archivos duplicados.',
+    'ja': '重複ファイルを除外しました。',
+    'zh': '已忽略重复文件。',
+  });
+
+  String get attachmentLimit => _localizedText(const {
+    'en': 'Select up to 10 files totaling 20 MiB or less.',
+    'fr': 'Sélectionnez jusqu’à 10 fichiers, pour un total de 20 Mio maximum.',
+    'de': 'Wähle bis zu 10 Dateien mit insgesamt höchstens 20 MiB.',
+    'es': 'Selecciona hasta 10 archivos con un total máximo de 20 MiB.',
+    'ja': '合計 20 MiB まで、最大 10 個のファイルを選択してください。',
+    'zh': '最多选择 10 个文件，总计不超过 20 MiB。',
+  });
+
+  String get attachmentStorage => _localizedText(const {
+    'en': 'Couldn’t prepare the file. Check storage and file access.',
+    'fr':
+        'Préparation impossible. Vérifiez l’espace disponible et l’accès au fichier.',
+    'de': 'Datei nicht verfügbar. Prüfe Speicherplatz und Zugriffsrechte.',
+    'es':
+        'No se pudo preparar el archivo. Comprueba el espacio y los permisos.',
+    'ja': 'ファイルを準備できません。空き容量とアクセス権を確認してください。',
+    'zh': '无法准备文件，请检查存储空间和访问权限。',
+  });
+
+  String attachmentFailure(String category) => switch (category) {
+    'turn_rejected' ||
+    'conversation_not_found' ||
+    'missing_conversation_id' ||
+    'request_id_conflict' ||
+    'persistence_unavailable' => turnNotAccepted,
+    'canceled' => attachmentCanceled,
+    'transport_unavailable' ||
+    'transport_changed' ||
+    'response_timeout' ||
+    'transfer_failed' ||
+    'turn_not_sent' => attachmentConnection,
+    'too_many_files' ||
+    'file_too_large' ||
+    'aggregate_too_large' ||
+    'invalid_file_count' => attachmentLimit,
+    'source_expired' ||
+    'file_changed' ||
+    'staged_file_changed' ||
+    'hash_mismatch' ||
+    'file_read_failed' => attachmentChanged,
+    'read_failed' ||
+    'temporary_storage_failed' ||
+    'permission_denied' => attachmentStorage,
+    'empty_file' => fileEmpty,
+    _ => attachmentRetry,
+  };
+
   String get documentTransferPreparing => _localizedText(const {
     'en': 'Preparing…',
     'fr': 'Préparation…',

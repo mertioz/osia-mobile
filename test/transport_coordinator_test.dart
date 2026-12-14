@@ -29,6 +29,44 @@ Map<String, dynamic> _canonicalFrame(Map<String, Object?> frame) {
 }
 
 void main() {
+  test(
+    'a pre-accept refusal cannot finalize an accepted or different turn',
+    () {
+      final service = WebSocketService(
+        ip: '127.0.0.1',
+        token: 'token',
+        autoReconnect: false,
+      );
+      addTearDown(service.dispose);
+      service.rememberRequestForTest('chat', 'pending');
+      void reject(String conversation, String request) =>
+          service.handleIncomingFrameForTest({
+            'type': 'status',
+            'content': 'error',
+            'pre_accept_rejection': true,
+            'conversation_id': conversation,
+            'request_id': request,
+            'client_request_id': request,
+          });
+      reject('other', 'pending');
+      reject('chat', 'other');
+      expect(service.activeTurnIdentity('chat')?.requestId, 'pending');
+      reject('chat', 'pending');
+      expect(service.activeTurnIdentity('chat'), isNull);
+      service.rememberRequestForTest('chat', 'accepted');
+      service.handleIncomingFrameForTest(
+        _canonicalFrame({
+          'type': 'turn_accepted',
+          'conversation_id': 'chat',
+          'request_id': 'accepted',
+        }),
+      );
+      reject('chat', 'accepted');
+      expect(service.isRequestAccepted('accepted'), isTrue);
+      expect(service.activeTurnIdentity('chat')?.requestId, 'accepted');
+    },
+  );
+
   test('waiting command does not replace direct active-turn correlation', () {
     expect(
       isApplicationTurnStartingFrame(<String, dynamic>{

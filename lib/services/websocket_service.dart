@@ -12,6 +12,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../slash_commands.dart';
 import '../chat_status.dart';
+import 'attachment_service.dart' show attachmentAckWindow;
 import 'lan_direct_transport.dart';
 import 'lan_discovery_service.dart';
 import 'execution_trace.dart';
@@ -2813,6 +2814,30 @@ class WebSocketService {
   bool isRequestAccepted(String clientRequestId) =>
       _acceptedRequests.contains(clientRequestId);
 
+  /// A refusal before acceptance has no canonical turn or stream to finish.
+  /// Only the request that is still waiting for its first identity can yield.
+  bool releaseUnacceptedRequest(String conversationId, String requestId) {
+    if (requestId.isEmpty ||
+        _acceptedRequests.contains(requestId) ||
+        (_turnByRequest[requestId] ?? '').isNotEmpty ||
+        (_runByRequest[requestId] ?? '').isNotEmpty) {
+      return false;
+    }
+    final bound = _activeConvByRequest[requestId];
+    final current = _activeRequestByConv[conversationId];
+    if ((bound == null && !_unboundRequestIds.contains(requestId)) ||
+        (bound != null && bound != conversationId) ||
+        (current != null && current != requestId)) {
+      return false;
+    }
+    _forgetRequest(requestId);
+    if (current == requestId) {
+      _pendingConvs.remove(conversationId);
+      _setConversationBusy(conversationId, false, clientRequestId: requestId);
+    }
+    return true;
+  }
+
   void _rememberRequest(String? conversationId, String clientRequestId) {
     if (clientRequestId.isEmpty) return;
     final id = conversationId ?? '';
@@ -4324,7 +4349,12 @@ class WebSocketService {
     try {
       if (_connectedViaLan) {
         await _lanTransport?.drain();
-        await Future<void>.delayed(const Duration(milliseconds: 4));
+        // A compatible PC paces each bounded window with an authenticated
+        // receipt. Older PCs still get the conservative per-frame delay.
+        if (frame['type'] != 'attachment_file_chunk' ||
+            frame['ack_window'] != attachmentAckWindow) {
+          await Future<void>.delayed(const Duration(milliseconds: 4));
+        }
       } else if (_connectedViaWebRtc) {
         await _webRtcTransport?.drain();
       } else if (_connectedViaRelay) {
@@ -8177,6 +8207,7 @@ class WebSocketService {
       if (const <String>{
         'attachment_batch_accept',
         'attachment_batch_reject',
+        'attachment_chunk_ack',
         'attachment_batch_commit_ack',
         'attachment_batch_failed',
       }.contains(type)) {
@@ -8300,6 +8331,24 @@ class WebSocketService {
           }
         case 'status':
           if (content != null) {
+            if (json['pre_accept_rejection'] == true) {
+              if (content == 'error' &&
+                  turnId.isEmpty &&
+                  runId.isEmpty &&
+                  (json['client_request_id'] == null ||
+                      json['client_request_id'] == clientRequestId) &&
+                  releaseUnacceptedRequest(convId ?? '', clientRequestId)) {
+                _emit(
+                  StatusMessage(
+                    content,
+                    conversationId: convId ?? '',
+                    clientRequestId: clientRequestId,
+                    preAcceptRejection: true,
+                  ),
+                );
+              }
+              break;
+            }
             final knownTurn = _turnByRequest[clientRequestId] ?? '';
             final knownRun = _runByRequest[clientRequestId] ?? '';
             final knownProvider = _providerByRequest[clientRequestId] ?? '';
@@ -8369,7 +8418,6 @@ class WebSocketService {
                 effectiveReasoning: effectiveReasoning.isNotEmpty
                     ? effectiveReasoning
                     : knownReasoning,
-                preAcceptRejection: json['pre_accept_rejection'] == true,
               ),
             );
             // WOR-53: a terminal turn status finalizes the conversation's

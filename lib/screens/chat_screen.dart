@@ -396,6 +396,7 @@ class _ChatScreenState extends State<ChatScreen> {
   AttachmentCancellation? _attachmentCancellation;
   String? _submittedAttachmentRequestId;
   bool _clearAttachmentsWhenIdle = false;
+  bool _pickingFiles = false;
   ws.DocumentProgressMessage? _chatDocumentProgress;
 
   // True while we sent a turn and haven't yet seen status=done/error.
@@ -1008,11 +1009,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   conversationId.isEmpty ||
                   projection.conversationId == conversationId);
           if (!exactPendingRequest) break;
-          _cancelFirstTokenTimer();
-          if (conversationId.isNotEmpty) {
-            _wsService.clearPending(conversationId);
-            _wsService.clearConversationBusy(conversationId);
+          final pending = _pendingTurn;
+          if (pending != null && pending.clientRequestId == clientRequestId) {
+            _restoreRejectedDraft(pending, 'turn_rejected');
+            break;
           }
+          _cancelFirstTokenTimer();
           _pendingTurn = null;
           _clearActiveTurnProjection();
           setState(() {
@@ -1680,7 +1682,13 @@ class _ChatScreenState extends State<ChatScreen> {
               if (userPersisted) {
                 _optimisticUser.remove(effectiveConvId);
               } else {
-                _entries.add(_ChatEntry(content: opt, isUser: true));
+                _entries.add(
+                  _ChatEntry(
+                    content: opt,
+                    isUser: true,
+                    clientRequestId: _pendingTurn?.clientRequestId ?? '',
+                  ),
+                );
               }
             }
           }
@@ -1996,43 +2004,76 @@ class _ChatScreenState extends State<ChatScreen> {
     final requestId = data['client_request_id']?.toString() ?? '';
     if (requestId.isEmpty || requestId != _submittedAttachmentRequestId) return;
     final pending = _pendingTurn;
+    final projection = _activeTurn;
     final active = _activeConversationId;
-    if (pending != null && pending.originalDraft.isNotEmpty) {
-      _textCtrl.text = pending.originalDraft;
-      _textCtrl.selection = TextSelection.collapsed(
-        offset: _textCtrl.text.length,
+    final target = data['conversation_id']?.toString() ?? '';
+    if (pending == null ||
+        projection == null ||
+        projection.requestId != requestId ||
+        projection.turnId.isNotEmpty ||
+        projection.runId.isNotEmpty ||
+        requestId != pending.clientRequestId ||
+        pending.attachmentBatchId != data['batch_id'] ||
+        (data.containsKey('request_id') && data['request_id'] != requestId) ||
+        (data.containsKey('protocol_version') &&
+            data['protocol_version'] != attachmentProtocolVersion) ||
+        (target.isNotEmpty && active != null && target != active) ||
+        !_wsService.releaseUnacceptedRequest(target, requestId)) {
+      return;
+    }
+    _restoreRejectedDraft(
+      pending,
+      data['category']?.toString() ?? 'attachment_failed',
+    );
+  }
+
+  void _restoreRejectedDraft(_PendingTurn pending, String category) {
+    final active = _activeConversationId;
+    if (_textCtrl.text.isEmpty && _slashDirectives.isEmpty) {
+      _textCtrl.value = TextEditingValue(
+        text: pending.originalDraft,
+        selection: TextSelection.collapsed(
+          offset: pending.originalDraft.length,
+        ),
       );
+      if (pending.turnDirectives != null) {
+        _slashDirectives = SlashTurnDirectivesV1.fromJson(
+          pending.turnDirectives,
+        );
+      }
     }
     if (active != null && active.isNotEmpty) {
       _optimisticUser.remove(active);
-      _wsService.clearPending(active);
-      _wsService.clearConversationBusy(active);
     } else {
       _optimisticUserNoId = null;
     }
+    _cancelFirstTokenTimer();
     _clearActiveTurnProjection();
     setState(() {
-      if (_entries.isNotEmpty && _entries.last.isUser) {
-        _entries.removeLast();
-      }
+      _entries.removeWhere(
+        (entry) =>
+            entry.isUser &&
+            entry.clientRequestId == pending.clientRequestId &&
+            entry.turnId.isEmpty &&
+            entry.messageId.isEmpty,
+      );
       _submittedAttachmentRequestId = null;
       _pendingTurn = null;
       _awaitingResponse = false;
       _thinking = false;
       _noResponse = false;
-      _attachmentProgress = AttachmentProgress(
-        phase: AttachmentPhase.failed,
-        totalBytes: _pendingAttachmentBytes,
-        totalFiles: _pendingAttachments.length,
-        category: data['category']?.toString() ?? 'attachment_failed',
-      );
+      _chatDocumentProgress = null;
+      if (pending.attachmentBatchId.isNotEmpty) {
+        _attachmentProgress = AttachmentProgress(
+          phase: AttachmentPhase.failed,
+          totalBytes: _pendingAttachmentBytes,
+          totalFiles: _pendingAttachments.length,
+          category: category,
+        );
+      }
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Attachment transfer failed. Review the files and retry.',
-        ),
-      ),
+      SnackBar(content: Text(OsiaL10n.of(context).attachmentFailure(category))),
     );
   }
 
@@ -2744,8 +2785,8 @@ class _ChatScreenState extends State<ChatScreen> {
         SnackBar(
           content: Text(
             _attachmentBusy
-                ? 'Cancel the attachment upload first.'
-                : 'Wait for PC to accept the attachment turn.',
+                ? OsiaL10n.of(context).attachmentCancelFirst
+                : OsiaL10n.of(context).attachmentWait,
           ),
         ),
       );
@@ -2948,8 +2989,8 @@ class _ChatScreenState extends State<ChatScreen> {
         SnackBar(
           content: Text(
             _attachmentBusy
-                ? 'Cancel the attachment upload first.'
-                : 'Wait for PC to accept the attachment turn.',
+                ? OsiaL10n.of(context).attachmentCancelFirst
+                : OsiaL10n.of(context).attachmentWait,
           ),
         ),
       );
@@ -3010,8 +3051,8 @@ class _ChatScreenState extends State<ChatScreen> {
         SnackBar(
           content: Text(
             _attachmentBusy
-                ? 'Cancel the attachment upload first.'
-                : 'Wait for PC to accept the attachment turn.',
+                ? OsiaL10n.of(context).attachmentCancelFirst
+                : OsiaL10n.of(context).attachmentWait,
           ),
         ),
       );
@@ -3039,8 +3080,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _discardRecording();
     _conversationSelectionEpoch++;
     _abandonQueuedAudio();
-    _clearAttachmentsWhenIdle = _attachmentBusy;
+    _clearAttachmentsWhenIdle = _attachmentCancellation != null;
     _attachmentCancellation?.cancel();
+    _submittedAttachmentRequestId = null;
     if (_pendingAttachments.isNotEmpty) {
       unawaited(_clearPendingAttachments());
     }
@@ -4304,29 +4346,46 @@ class _ChatScreenState extends State<ChatScreen> {
   };
 
   bool get _attachmentInteractionLocked =>
-      _attachmentBusy || _submittedAttachmentRequestId != null;
+      _attachmentCancellation != null ||
+      _attachmentBusy ||
+      _submittedAttachmentRequestId != null;
 
   String? _documentAttachmentStatusLabel(OsiaStrings strings) {
     final document = _chatDocumentProgress;
-    if (document == null) return _attachmentStatusLabel;
+    if (document == null) return _attachmentStatusLabel(strings);
     return document.phase == 'failed'
         ? strings.documentProcessingFailed
         : '${document.documentType} · ${strings.documentPhase(document.phase)}';
   }
 
-  String? get _attachmentStatusLabel => _submittedAttachmentRequestId != null
-      ? 'Waiting for PC…'
+  String? _attachmentStatusLabel(OsiaStrings strings) =>
+      _submittedAttachmentRequestId != null
+      ? strings.attachmentWait
       : switch (_attachmentProgress?.phase) {
-          AttachmentPhase.preparing => 'Preparing files…',
-          AttachmentPhase.hashing => 'Hashing files…',
-          AttachmentPhase.uploading => 'Uploading…',
-          AttachmentPhase.verifying => 'Verifying on PC…',
-          AttachmentPhase.ready => 'Ready',
-          AttachmentPhase.sent => null,
-          AttachmentPhase.failed => 'Failed — tap send to retry',
-          AttachmentPhase.canceled => 'Canceled — tap send to retry',
+          AttachmentPhase.preparing => strings.documentTransferPreparing,
+          AttachmentPhase.hashing => strings.attachmentHashing,
+          AttachmentPhase.uploading => strings.documentTransferUploading,
+          AttachmentPhase.verifying => strings.documentTransferVerifying,
+          AttachmentPhase.ready => strings.documentTransferReady,
+          AttachmentPhase.failed => strings.attachmentRetry,
+          AttachmentPhase.canceled => strings.attachmentCanceled,
           _ => null,
         };
+
+  void _reportAttachmentProgress(AttachmentProgress progress) {
+    if (!mounted || _attachmentCancellation == null) return;
+    final previous = _attachmentProgress;
+    // Preserve each phase and file transition, and update the visible percent
+    // without rebuilding the entire chat for every 20 KiB packet.
+    if (previous != null &&
+        previous.phase == progress.phase &&
+        previous.completedFiles == progress.completedFiles &&
+        (previous.fraction * 100).floor() ==
+            (progress.fraction * 100).floor()) {
+      return;
+    }
+    setState(() => _attachmentProgress = progress);
+  }
 
   bool get _canSend {
     final text = _textCtrl.text.trim();
@@ -5213,7 +5272,8 @@ class _ChatScreenState extends State<ChatScreen> {
         _compactingConversationId == _activeConversationId) {
       return;
     }
-    final text = slashEscapedLiteralText(_textCtrl.text).trim();
+    final originalDraft = _textCtrl.text;
+    final text = slashEscapedLiteralText(originalDraft).trim();
     final attachments = List<PreparedAttachment>.of(_pendingAttachments);
     final hasFiles = attachments.isNotEmpty;
     if (text.isEmpty && !hasFiles || _attachmentInteractionLocked) return;
@@ -5279,11 +5339,6 @@ class _ChatScreenState extends State<ChatScreen> {
           totalFiles: attachments.length,
         );
       });
-      await ensureAttachmentTransportReady(
-        ensureConnected: () =>
-            _wsService.ensureConnected(reason: 'chat_attachment_upload'),
-        transportSession: () => _wsService.attachmentTransportSession,
-      );
       final transfer = AttachmentTransferClient(
         sendFrame: _wsService.sendAttachmentEvent,
         events: _wsService.attachmentProtocolStream.map(
@@ -5291,17 +5346,36 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         transportSession: () => _wsService.attachmentTransportSession,
       );
+      final selection = _conversationSelectionEpoch;
       try {
+        await ensureAttachmentTransportReady(
+          ensureConnected: () =>
+              _wsService.ensureConnected(reason: 'chat_attachment_upload'),
+          transportSession: () => _wsService.attachmentTransportSession,
+          cancellation: cancellation,
+        );
+        if (!mounted ||
+            selection != _conversationSelectionEpoch ||
+            sendingConv != _activeConversationId) {
+          throw const AttachmentException('canceled');
+        }
         final result = await transfer.upload(
           files: attachments,
           conversationId: sendingConv ?? '',
           clientRequestId: requestId,
           cancellation: cancellation,
-          onProgress: (progress) {
-            if (mounted) setState(() => _attachmentProgress = progress);
-          },
+          onProgress: _reportAttachmentProgress,
         );
-        if (!mounted) return;
+        if (!mounted ||
+            cancellation.isCanceled ||
+            selection != _conversationSelectionEpoch ||
+            sendingConv != _activeConversationId) {
+          await transfer.cancelCommitted(
+            result,
+            conversationId: sendingConv ?? '',
+          );
+          throw const AttachmentException('canceled');
+        }
         batchId = result.batchId;
         _submittedAttachmentRequestId = requestId;
         sent = _wsService.sendAttachmentTurn(
@@ -5320,9 +5394,13 @@ class _ChatScreenState extends State<ChatScreen> {
             conversationId: sendingConv ?? '',
           );
         }
-      } on AttachmentException catch (error) {
+      } on Object catch (failure) {
         if (!mounted) return;
+        final error = failure is AttachmentException
+            ? failure
+            : const AttachmentException('transfer_failed');
         setState(() {
+          _submittedAttachmentRequestId = null;
           _attachmentCancellation = null;
           _attachmentProgress = AttachmentProgress(
             phase: error.category == 'canceled'
@@ -5339,13 +5417,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (!mounted) return;
         }
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error.category == 'canceled'
-                  ? 'Attachment upload canceled.'
-                  : 'Attachment upload failed (${error.category}). Retry explicitly.',
-            ),
-          ),
+          SnackBar(content: Text(strings.attachmentFailure(error.category))),
         );
         return;
       }
@@ -5372,13 +5444,9 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'The message was not sent. Your draft and files were kept.',
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(strings.attachmentConnection)));
       return;
     }
 
@@ -5390,14 +5458,20 @@ class _ChatScreenState extends State<ChatScreen> {
     final displayContent = hasFiles
         ? (text.isEmpty ? '📎 $names' : '📎 $names\n$text')
         : text;
-    _addEntry(_ChatEntry(content: displayContent, isUser: true));
+    _addEntry(
+      _ChatEntry(
+        content: displayContent,
+        isUser: true,
+        clientRequestId: requestId,
+      ),
+    );
     if (sendingConv != null && sendingConv.isNotEmpty) {
       _wsService.markPending(sendingConv);
     }
     _recordOptimisticUser(displayContent);
     _pendingTurn = _PendingTurn(
       prompt: prompt,
-      originalDraft: text,
+      originalDraft: originalDraft,
       attachmentBatchId: batchId,
       clientRequestId: requestId,
       turnDirectives: turnDirectives,
@@ -6124,6 +6198,11 @@ class _ChatScreenState extends State<ChatScreen> {
         _pendingAttachments.length >= attachmentMaxFiles) {
       return;
     }
+    if (_pickingFiles) return;
+    _pickingFiles = true;
+    final selection = _conversationSelectionEpoch;
+    final target = _activeConversationId;
+    final strings = OsiaL10n.of(context);
     FilePickerResult? result;
     try {
       result = await FilePicker.platform.pickFiles(
@@ -6134,13 +6213,21 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } on Object {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unable to open the file picker.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(strings.attachmentStorage)));
       }
       return;
+    } finally {
+      _pickingFiles = false;
     }
-    if (result == null || result.files.isEmpty) return;
+    if (!mounted ||
+        result == null ||
+        result.files.isEmpty ||
+        selection != _conversationSelectionEpoch ||
+        target != _activeConversationId) {
+      return;
+    }
 
     final sources = <AttachmentSource>[];
     for (final picked in result.files) {
@@ -6185,14 +6272,15 @@ class _ChatScreenState extends State<ChatScreen> {
         sources,
         existing: _pendingAttachments,
         cancellation: cancellation,
-        onProgress: (progress) {
-          if (mounted) setState(() => _attachmentProgress = progress);
-        },
+        onProgress: _reportAttachmentProgress,
       );
       var duplicates = 0;
       final unique = <PreparedAttachment>[];
       for (final candidate in prepared) {
-        final duplicate = attachmentIsDuplicate(_pendingAttachments, candidate);
+        final duplicate = attachmentIsDuplicate(
+          _pendingAttachments.followedBy(unique),
+          candidate,
+        );
         if (duplicate) {
           duplicates++;
           await candidate.delete();
@@ -6200,11 +6288,14 @@ class _ChatScreenState extends State<ChatScreen> {
           unique.add(candidate);
         }
       }
-      if (!mounted) {
+      if (!mounted ||
+          cancellation.isCanceled ||
+          selection != _conversationSelectionEpoch ||
+          target != _activeConversationId) {
         for (final file in unique) {
           await file.delete();
         }
-        return;
+        throw const AttachmentException('canceled');
       }
       setState(() {
         _pendingAttachments.addAll(unique);
@@ -6220,12 +6311,15 @@ class _ChatScreenState extends State<ChatScreen> {
               );
       });
       if (duplicates > 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Duplicate selections were ignored.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(strings.attachmentDuplicate)));
       }
-    } on AttachmentException catch (error) {
+    } on Object catch (failure) {
       if (!mounted) return;
+      final error = failure is AttachmentException
+          ? failure
+          : const AttachmentException('temporary_storage_failed');
       setState(() {
         _attachmentCancellation = null;
         _attachmentProgress = _pendingAttachments.isEmpty
@@ -6238,9 +6332,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 totalFiles: _pendingAttachments.length,
               );
       });
-      final name = error.displayName.isEmpty ? '' : ' (${error.displayName})';
+      if (_clearAttachmentsWhenIdle) {
+        _clearAttachmentsWhenIdle = false;
+        await _clearPendingAttachments();
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Attachment rejected$name: ${error.category}.')),
+        SnackBar(content: Text(strings.attachmentFailure(error.category))),
       );
     }
   }
@@ -6694,59 +6792,63 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
           Positioned(
+            top: 0,
             left: 12,
             right: 12,
             bottom: MediaQuery.of(context).padding.bottom + 10,
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _textCtrl,
-              builder: (context, _, _) => GlassInputBar(
-                key: _inputBarKey,
-                textController: _textCtrl,
-                focusNode: _inputFocusNode,
-                enabled: !_attachmentInteractionLocked,
-                hintText: null,
-                auxiliaryControlsEnabled: !_activeWork,
-                isRecording:
-                    _voiceRequestId != null && _audioService.isRecording,
-                micTransition: _voiceTransition,
-                onMicCancel: _discardRecording,
-                hasText: _canSend,
-                onSend: _submitComposer,
-                stopMode: _activeWork,
-                stopRequested: _stopRequested,
-                onStop: _stopActiveWork,
-                onMicTap: _toggleRecording,
-                onAttach: _onAttach,
-                modelLabel: _currentModelLabel(strings),
-                onModelTap: _openModelSelector,
-                onChanged: _onComposerChanged,
-                onSubmitted:
-                    !_activeWork || localSlashActionId(_textCtrl.text) != null
-                    ? (_) => _submitComposer()
-                    : null,
-                onKeyEvent: _onSlashKey,
-                onTapOutside: (_) => _slashPaletteController.close(),
-                directives: _composerDirectiveChips,
-                onRemoveDirective: _activeWork ? null : _removeSlashDirective,
-                pendingAttachments: [
-                  for (final file in _pendingAttachments)
-                    ComposerAttachment(
-                      displayName: file.displayName,
-                      byteSize: file.byteSize,
-                    ),
-                ],
-                onRemoveAttachment: _activeWork
-                    ? null
-                    : (index) => unawaited(_removePendingAttachment(index)),
-                onClearAttachments: _activeWork
-                    ? null
-                    : () => unawaited(_clearPendingAttachments()),
-                attachmentStatus: _documentAttachmentStatusLabel(strings),
-                attachmentProgress: _attachmentProgress?.fraction ?? 0,
-                attachmentBusy: _attachmentInteractionLocked,
-                onCancelAttachment: _attachmentBusy
-                    ? _cancelAttachmentTransfer
-                    : null,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _textCtrl,
+                builder: (context, _, _) => GlassInputBar(
+                  key: _inputBarKey,
+                  textController: _textCtrl,
+                  focusNode: _inputFocusNode,
+                  enabled: !_attachmentInteractionLocked,
+                  hintText: null,
+                  auxiliaryControlsEnabled: !_activeWork,
+                  isRecording:
+                      _voiceRequestId != null && _audioService.isRecording,
+                  micTransition: _voiceTransition,
+                  onMicCancel: _discardRecording,
+                  hasText: _canSend,
+                  onSend: _submitComposer,
+                  stopMode: _activeWork,
+                  stopRequested: _stopRequested,
+                  onStop: _stopActiveWork,
+                  onMicTap: _toggleRecording,
+                  onAttach: _onAttach,
+                  modelLabel: _currentModelLabel(strings),
+                  onModelTap: _openModelSelector,
+                  onChanged: _onComposerChanged,
+                  onSubmitted:
+                      !_activeWork || localSlashActionId(_textCtrl.text) != null
+                      ? (_) => _submitComposer()
+                      : null,
+                  onKeyEvent: _onSlashKey,
+                  onTapOutside: (_) => _slashPaletteController.close(),
+                  directives: _composerDirectiveChips,
+                  onRemoveDirective: _activeWork ? null : _removeSlashDirective,
+                  pendingAttachments: [
+                    for (final file in _pendingAttachments)
+                      ComposerAttachment(
+                        displayName: file.displayName,
+                        byteSize: file.byteSize,
+                      ),
+                  ],
+                  onRemoveAttachment: _activeWork
+                      ? null
+                      : (index) => unawaited(_removePendingAttachment(index)),
+                  onClearAttachments: _activeWork
+                      ? null
+                      : () => unawaited(_clearPendingAttachments()),
+                  attachmentStatus: _documentAttachmentStatusLabel(strings),
+                  attachmentProgress: _attachmentProgress?.fraction ?? 0,
+                  attachmentBusy: _attachmentInteractionLocked,
+                  onCancelAttachment: _attachmentBusy
+                      ? _cancelAttachmentTransfer
+                      : null,
+                ),
               ),
             ),
           ),

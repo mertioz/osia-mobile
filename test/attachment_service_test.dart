@@ -410,6 +410,299 @@ void main() {
           onProgress: onProgress,
         );
 
+    test('unrelated replies cannot acknowledge the current upload', () async {
+      for (final mismatch in [
+        {'client_request_id': 'different'},
+        {'request_id': 'different'},
+        {'conversation_id': 'another-chat'},
+        {'protocol_version': 99},
+        {'attachment_purpose': 'other'},
+        {'sequence': 999},
+      ]) {
+        final wire = _FakeAttachmentWire('lan:1');
+        final client = AttachmentTransferClient(
+          sendFrame: wire.send,
+          events: wire.events.map(
+            (event) => {
+              ...event,
+              if (event['type'] == 'attachment_batch_commit_ack') ...mismatch,
+            },
+          ),
+          transportSession: () => wire.session,
+          responseTimeout: const Duration(milliseconds: 40),
+        );
+        await expectLater(
+          client.upload(
+            files: files,
+            conversationId: 'conv_test',
+            clientRequestId: 'request_test',
+          ),
+          throwsA(isA<AttachmentException>()),
+        );
+        expect(wire.frames.last['type'], 'attachment_batch_cancel');
+        await wire.close();
+      }
+    });
+
+    test('the PC must acknowledge a unique attachment for each file', () async {
+      final wire = _FakeAttachmentWire('webrtc:1');
+      addTearDown(wire.close);
+      final client = AttachmentTransferClient(
+        sendFrame: wire.send,
+        events: wire.events.map((event) {
+          if (event['type'] == 'attachment_batch_commit_ack') {
+            final files = event['attachments'] as List;
+            files[1]['attachment_id'] = files[0]['attachment_id'];
+          }
+          return event;
+        }),
+        transportSession: () => wire.session,
+      );
+      await expectLater(
+        client.upload(
+          files: files,
+          conversationId: 'conv_test',
+          clientRequestId: 'request_test',
+        ),
+        throwsA(
+          isA<AttachmentException>().having(
+            (e) => e.category,
+            'category',
+            'commit_ack_mismatch',
+          ),
+        ),
+      );
+    });
+
+    test(
+      'the last send cannot claim success after cancel or transport handover',
+      () async {
+        for (final change in [true, false]) {
+          final wire = _FakeAttachmentWire('lan:1');
+          final cancellation = AttachmentCancellation();
+          final client = AttachmentTransferClient(
+            events: wire.events,
+            transportSession: () => wire.session,
+            sendFrame: (frame, session) async {
+              final sent = await wire.send(frame, session);
+              if (frame['type'] == 'attachment_batch_commit') {
+                if (change) {
+                  wire.session = 'webrtc:2';
+                } else {
+                  cancellation.cancel();
+                }
+              }
+              return sent;
+            },
+          );
+          await expectLater(
+            client.upload(
+              files: files,
+              conversationId: 'conv_test',
+              clientRequestId: 'request_test',
+              cancellation: cancellation,
+            ),
+            throwsA(
+              isA<AttachmentException>().having(
+                (e) => e.category,
+                'category',
+                change ? 'transport_changed' : 'canceled',
+              ),
+            ),
+          );
+          expect(
+            wire.frames.where(
+              (frame) => frame['type'] == 'attachment_batch_cancel',
+            ),
+            hasLength(change ? 0 : 1),
+          );
+          await wire.close();
+        }
+      },
+    );
+
+    test('same-size staged replacement cannot be committed', () async {
+      final wire = _FakeAttachmentWire('lan:1');
+      addTearDown(wire.close);
+      await File(files.first.stagedPath).writeAsBytes([1, 2, 3]);
+      await expectLater(
+        upload(wire),
+        throwsA(
+          isA<AttachmentException>().having(
+            (e) => e.category,
+            'category',
+            'staged_file_changed',
+          ),
+        ),
+      );
+      expect(
+        wire.frames.where(
+          (frame) => frame['type'] == 'attachment_batch_commit',
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'a missing staging file becomes a recoverable path-free failure',
+      () async {
+        final wire = _FakeAttachmentWire('lan:1');
+        addTearDown(wire.close);
+        await File(files.first.stagedPath).delete();
+        await expectLater(
+          upload(wire),
+          throwsA(
+            isA<AttachmentException>()
+                .having((e) => e.category, 'category', 'staged_file_changed')
+                .having(
+                  (e) => e.toString(),
+                  'details',
+                  isNot(contains(root.path)),
+                ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'a silent file source can be canceled before its next chunk',
+      () async {
+        final opened = Completer<void>();
+        final source = StreamController<List<int>>(onListen: opened.complete);
+        final cancellation = AttachmentCancellation();
+        final preparing = AttachmentPreparer(root: root).prepare([
+          _source('slow.txt', 3, openRead: () => source.stream),
+        ], cancellation: cancellation);
+        await opened.future;
+        cancellation.cancel();
+        try {
+          await expectLater(
+            preparing.timeout(const Duration(seconds: 2)),
+            throwsA(
+              isA<AttachmentException>().having(
+                (e) => e.category,
+                'category',
+                'canceled',
+              ),
+            ),
+          );
+          expect(source.hasListener, isFalse);
+        } finally {
+          await source.close();
+        }
+      },
+    );
+
+    test(
+      'LAN stops at the negotiated window and ignores a stale receipt',
+      () async {
+        final wire = _FakeAttachmentWire('lan:1');
+        addTearDown(wire.close);
+        final large = await AttachmentPreparer(root: root).prepare([
+          _source(
+            'large.bin',
+            attachmentChunkBytes * (attachmentAckWindow + 1),
+          ),
+        ]);
+        final atWindow = Completer<Map<String, dynamic>>();
+        final client = AttachmentTransferClient(
+          sendFrame: (frame, session) async {
+            final sent = await wire.send(frame, session);
+            if (frame['type'] == 'attachment_file_chunk') {
+              expect(frame['ack_window'], attachmentAckWindow);
+              if (wire.chunkCount == attachmentAckWindow) {
+                atWindow.complete(frame);
+              }
+            }
+            return sent;
+          },
+          events: wire.events.map(
+            (frame) => {
+              ...frame,
+              if (frame['type'] == 'attachment_batch_accept')
+                'ack_window': attachmentAckWindow,
+            },
+          ),
+          transportSession: () => wire.session,
+          responseTimeout: const Duration(seconds: 2),
+        );
+        final sending = client.upload(
+          files: large,
+          conversationId: 'conv_test',
+          clientRequestId: 'req_test',
+        );
+        final last = await atWindow.future.timeout(const Duration(seconds: 2));
+        final reply = {
+          'type': 'attachment_chunk_ack',
+          'batch_id': last['batch_id'],
+          'client_request_id': 'req_test',
+          'request_id': 'req_test',
+          'conversation_id': 'conv_test',
+          'sequence': last['sequence'],
+          'received_bytes': attachmentAckWindow * attachmentChunkBytes,
+        };
+        wire.controller.add({...reply, 'sequence': 1});
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(wire.chunkCount, attachmentAckWindow);
+        wire.controller.add(reply);
+        final result = await sending;
+        expect(wire.chunkCount, attachmentAckWindow + 1);
+        expect(result.aggregateSize, large.single.byteSize);
+      },
+    );
+
+    test(
+      'a wrong cumulative byte count cannot advance or commit the LAN batch',
+      () async {
+        final wire = _FakeAttachmentWire('lan:1');
+        addTearDown(wire.close);
+        final large = await AttachmentPreparer(root: root).prepare([
+          _source(
+            'large.bin',
+            attachmentChunkBytes * (attachmentAckWindow + 1),
+          ),
+        ]);
+        final client = AttachmentTransferClient(
+          sendFrame: (frame, session) async {
+            final sent = await wire.send(frame, session);
+            if (frame['type'] == 'attachment_file_chunk' &&
+                wire.chunkCount == attachmentAckWindow) {
+              wire.controller.add({
+                'type': 'attachment_chunk_ack',
+                'conversation_id': 'conv_test',
+                'client_request_id': 'req_test',
+                'request_id': 'req_test',
+                'batch_id': frame['batch_id'],
+                'sequence': frame['sequence'],
+                'received_bytes': 1,
+              });
+            }
+            return sent;
+          },
+          events: wire.events.map(
+            (frame) => {...frame, 'ack_window': attachmentAckWindow},
+          ),
+          transportSession: () => wire.session,
+        );
+        await expectLater(
+          client.upload(
+            files: large,
+            conversationId: 'conv_test',
+            clientRequestId: 'req_test',
+          ),
+          throwsA(
+            isA<AttachmentException>().having(
+              (e) => e.category,
+              'category',
+              'chunk_ack_mismatch',
+            ),
+          ),
+        );
+        expect(wire.chunkCount, attachmentAckWindow);
+        expect(wire.frames.last['type'], 'attachment_batch_cancel');
+      },
+    );
+
     test('LAN, WebRTC and relay use the same canonical lifecycle', () async {
       List<String>? reference;
       for (final transport in ['lan:1', 'webrtc:1', 'relay:1']) {
@@ -649,6 +942,31 @@ void main() {
   });
 
   group('attachment transport readiness', () {
+    test(
+      'a canceled transfer does not wait for a stalled connection',
+      () async {
+        final connection = Completer<void>();
+        final cancellation = AttachmentCancellation();
+        final result = ensureAttachmentTransportReady(
+          ensureConnected: () => connection.future,
+          transportSession: () => 'lan:1',
+          cancellation: cancellation,
+        );
+        cancellation.cancel();
+        await expectLater(
+          result.timeout(const Duration(seconds: 1)),
+          throwsA(
+            isA<AttachmentException>().having(
+              (e) => e.category,
+              'category',
+              'canceled',
+            ),
+          ),
+        );
+        connection.complete();
+      },
+    );
+
     test(
       'waits for the shared connection attempt before reading session',
       () async {

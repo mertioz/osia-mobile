@@ -189,40 +189,43 @@ class GlassInputBar extends StatelessWidget {
                   ),
                 ),
               // Pending attachment chip — animates in/out of the layout.
-              AnimatedSize(
-                duration: _kBarAnimDuration,
-                curve: _kBarAnimCurve,
-                alignment: Alignment.topCenter,
-                child:
-                    pendingAttachments.isEmpty &&
-                        pendingFilename == null &&
-                        (attachmentStatus == null || attachmentStatus!.isEmpty)
-                    ? const SizedBox(width: double.infinity)
-                    : Padding(
-                        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                        child: _PendingFilesPanel(
-                          attachments: pendingAttachments.isNotEmpty
-                              ? pendingAttachments
-                              : pendingFilename != null
-                              ? <ComposerAttachment>[
-                                  ComposerAttachment(
-                                    displayName: pendingFilename!,
-                                    byteSize: 0,
-                                  ),
-                                ]
-                              : const <ComposerAttachment>[],
-                          onRemove:
-                              onRemoveAttachment ??
-                              (onRemovePending == null
-                                  ? null
-                                  : (_) => onRemovePending!()),
-                          onClear: onClearAttachments,
-                          status: attachmentStatus,
-                          progress: attachmentProgress,
-                          busy: attachmentBusy,
-                          onCancel: onCancelAttachment,
+              Flexible(
+                child: AnimatedSize(
+                  duration: _kBarAnimDuration,
+                  curve: _kBarAnimCurve,
+                  alignment: Alignment.topCenter,
+                  child:
+                      pendingAttachments.isEmpty &&
+                          pendingFilename == null &&
+                          (attachmentStatus == null ||
+                              attachmentStatus!.isEmpty)
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+                          child: _PendingFilesPanel(
+                            attachments: pendingAttachments.isNotEmpty
+                                ? pendingAttachments
+                                : pendingFilename != null
+                                ? <ComposerAttachment>[
+                                    ComposerAttachment(
+                                      displayName: pendingFilename!,
+                                      byteSize: 0,
+                                    ),
+                                  ]
+                                : const <ComposerAttachment>[],
+                            onRemove:
+                                onRemoveAttachment ??
+                                (onRemovePending == null
+                                    ? null
+                                    : (_) => onRemovePending!()),
+                            onClear: onClearAttachments,
+                            status: attachmentStatus,
+                            progress: attachmentProgress,
+                            busy: attachmentBusy,
+                            onCancel: onCancelAttachment,
+                          ),
                         ),
-                      ),
+                ),
               ),
               // Row 1 — text field. AnimatedSize smooths the height change
               // as the text wraps onto new lines (up to 5, then it scrolls
@@ -446,11 +449,12 @@ class _PendingFilesPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = OsiaTheme.of(context);
+    final strings = OsiaL10n.of(context);
     final total = attachments.fold<int>(0, (sum, file) => sum + file.byteSize);
     return Semantics(
       container: true,
       label:
-          '${attachments.length} selected attachments, ${_formatSize(total)}',
+          '${attachments.length} ${strings.attachmentHeading}, ${_formatSize(total)}',
       child: Container(
         padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
         decoration: BoxDecoration(
@@ -494,54 +498,79 @@ class _PendingFilesPanel extends StatelessWidget {
                       ),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                    child: Text(
+                      strings.attachmentClear,
+                      style: const TextStyle(fontSize: 11),
+                    ),
                   ),
               ],
             ),
-            for (var index = 0; index < attachments.length; index++)
-              Semantics(
-                label:
-                    '${attachments[index].displayName}, ${_formatSize(attachments[index].byteSize)}',
-                child: Row(
-                  children: [
-                    const SizedBox(width: 22),
-                    Expanded(
-                      child: Text(
-                        attachments[index].displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: palette.textPrimary.withValues(alpha: 0.9),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      _formatSize(attachments[index].byteSize),
-                      style: TextStyle(fontSize: 11, color: palette.textMuted),
-                    ),
-                    if (!busy)
-                      Semantics(
-                        button: true,
-                        label: 'Remove ${attachments[index].displayName}',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: onRemove == null
-                              ? null
-                              : () => onRemove!(index),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.close_rounded,
-                              size: 16,
-                              color: palette.textMuted,
+            if (attachments.isNotEmpty)
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.20,
+                  ),
+                  child: SingleChildScrollView(
+                    key: const Key('attachment-list'),
+                    primary: false,
+                    child: Column(
+                      children: [
+                        for (var index = 0; index < attachments.length; index++)
+                          Semantics(
+                            label:
+                                '${attachments[index].displayName}, ${_formatSize(attachments[index].byteSize)}',
+                            child: Row(
+                              children: [
+                                const SizedBox(width: 22),
+                                Expanded(
+                                  child: Text(
+                                    attachments[index].displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: palette.textPrimary.withValues(
+                                        alpha: 0.9,
+                                      ),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _formatSize(attachments[index].byteSize),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: palette.textMuted,
+                                  ),
+                                ),
+                                if (!busy)
+                                  Semantics(
+                                    button: true,
+                                    label:
+                                        '${strings.attachmentRemove} ${attachments[index].displayName}',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(12),
+                                      onTap: onRemove == null
+                                          ? null
+                                          : () => onRemove!(index),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(4),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 16,
+                                          color: palette.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                        ),
-                      ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             if (status != null && status!.isNotEmpty) ...[
@@ -552,8 +581,7 @@ class _PendingFilesPanel extends StatelessWidget {
                     child: Semantics(
                       liveRegion: true,
                       label: status,
-                      value:
-                          '${(progress.clamp(0.0, 1.0) * 100).round()} percent',
+                      value: '${(progress.clamp(0.0, 1.0) * 100).round()}%',
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -565,16 +593,17 @@ class _PendingFilesPanel extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 3),
-                          LinearProgressIndicator(
-                            value: progress > 0
-                                ? progress.clamp(0.0, 1.0)
-                                : null,
-                            minHeight: 3,
-                            color: palette.accent,
-                            backgroundColor: palette.border.withValues(
-                              alpha: 0.35,
+                          if (busy)
+                            LinearProgressIndicator(
+                              value: progress > 0
+                                  ? progress.clamp(0.0, 1.0)
+                                  : null,
+                              minHeight: 3,
+                              color: palette.accent,
+                              backgroundColor: palette.border.withValues(
+                                alpha: 0.35,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -582,9 +611,9 @@ class _PendingFilesPanel extends StatelessWidget {
                   if (busy && onCancel != null)
                     TextButton(
                       onPressed: onCancel,
-                      child: const Text(
-                        'Cancel',
-                        style: TextStyle(fontSize: 11),
+                      child: Text(
+                        strings.cancel,
+                        style: const TextStyle(fontSize: 11),
                       ),
                     ),
                 ],

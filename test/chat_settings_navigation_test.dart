@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show Tristate;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -18,6 +20,7 @@ import 'package:osia_mobile/services/websocket_service.dart' as ws;
 import 'package:osia_mobile/theme.dart';
 import 'package:osia_mobile/widgets/accent_logo.dart';
 import 'package:osia_mobile/widgets/chat_bubble.dart';
+import 'package:osia_mobile/widgets/glass_input_bar.dart';
 import 'package:osia_mobile/widgets/execution_trace_block.dart';
 import 'package:osia_mobile/widgets/thinking_orbs.dart';
 
@@ -133,6 +136,43 @@ class _StableWebSocketService extends ws.WebSocketService {
   bool rejectDeleteSend = false;
   final List<(String?, String?, bool)> voiceRequests = [];
   bool rejectVoice = false;
+  bool uploadEnabled = false;
+  Map<String, dynamic>? prepared;
+  bool Function(Map<String, dynamic>)? captureSend;
+
+  @override
+  bool Function(Map<String, dynamic>)? get sendFrameForTest => captureSend;
+
+  @override
+  String get attachmentTransportSession => uploadEnabled ? 'lan:fixture' : '';
+
+  @override
+  Future<bool> sendAttachmentEvent(
+    Map<String, dynamic> frame,
+    String expectedTransportSession,
+  ) async {
+    if (frame['type'] == 'attachment_batch_prepare') {
+      prepared = frame;
+      handleIncomingFrameForTest({...frame, 'type': 'attachment_batch_accept'});
+    }
+    if (frame['type'] == 'attachment_batch_commit') {
+      final file = (prepared!['files'] as List).single as Map;
+      handleIncomingFrameForTest({
+        ...frame,
+        'type': 'attachment_batch_commit_ack',
+        'attachments': [
+          {
+            'attachment_id': 'att_00000000000000000000000000000001',
+            'file_id': file['file_id'],
+            'logical_order': 0,
+            'byte_size': file['declared_byte_size'],
+            'hash_match': true,
+          },
+        ],
+      });
+    }
+    return true;
+  }
 
   @override
   bool sendAudio(
@@ -421,6 +461,27 @@ class _VoiceFixture extends AudioService {
   }
 }
 
+class _PickedFiles extends FilePicker {
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async => FilePickerResult([
+    for (final name in ['note.txt', 'copy.txt'])
+      PlatformFile(name: name, size: 3, readStream: Stream.value([1, 2, 3])),
+  ]);
+}
+
 class _SlowStorage extends StorageService {
   final read = Completer<String?>();
 
@@ -645,6 +706,111 @@ void main() {
     } finally {
       await _disposeChatHarness(tester, harness);
     }
+  });
+
+  testWidgets(
+    'failed connection before upload leaves the complete composer editable',
+    (tester) async {
+      final root = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('osia-picker-'),
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(
+        channel,
+        (request) async => root!.path,
+      );
+      FilePicker.platform = _PickedFiles();
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(channel, null);
+        if (root != null && await root.exists()) {
+          await root.delete(recursive: true);
+        }
+      });
+      final harness = await _pumpChat(tester);
+      await tester.enterText(find.byType(TextField), 'Keep this draft');
+      GlassInputBar bar() =>
+          tester.widget<GlassInputBar>(find.byType(GlassInputBar));
+      final attach = bar().onAttach as Future<void> Function();
+      await tester.runAsync(attach);
+      await tester.pumpAndSettle();
+      expect(bar().pendingAttachments, hasLength(1));
+      expect(bar().pendingAttachments.single.displayName, 'note.txt');
+      bar().onSend();
+      await tester.pumpAndSettle();
+      expect(bar().enabled, isTrue);
+      expect(bar().attachmentBusy, isFalse);
+      expect(bar().textController.text, 'Keep this draft');
+      expect(bar().pendingAttachments, hasLength(1));
+      expect(harness.service.sentTurns, isEmpty);
+      // The upload can succeed while the PC is unable to persist the turn.
+      harness.service.uploadEnabled = true;
+      final submission = await tester.runAsync(() async {
+        final turn = Completer<Map<String, dynamic>>();
+        harness.service.captureSend = (frame) {
+          if (frame['type'] == 'text') turn.complete(frame);
+          return true;
+        };
+        bar().onSend();
+        return turn.future.timeout(const Duration(seconds: 5));
+      });
+      await tester.pump();
+      expect(submission, isNotNull);
+      expect(bar().textController.text, isEmpty);
+      harness.service.handleIncomingFrameForTest({
+        'type': 'status',
+        'content': 'error',
+        'error': 'persistence_unavailable',
+        'pre_accept_rejection': true,
+        'request_id': submission!['request_id'],
+        'client_request_id': submission['request_id'],
+        'conversation_id': submission['conversation_id'],
+      });
+      await tester.pumpAndSettle();
+      expect(bar().textController.text, 'Keep this draft');
+      expect(bar().pendingAttachments, hasLength(1));
+      expect(bar().attachmentBusy, isFalse);
+      expect(bar().enabled, isTrue);
+      expect(find.byType(ChatBubble), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
+
+  testWidgets('only an exact refusal restores the original unsent text', (
+    tester,
+  ) async {
+    final harness = await _pumpChat(tester);
+    final service = harness.service;
+    await tester.enterText(find.byType(TextField), '  Draft to keep  ');
+    await tester.pump();
+    await _tapGlassIconWithoutPointer(tester, Icons.arrow_upward_rounded);
+    await tester.pump();
+    final request = service.sentTurns.single.$2;
+    service.rememberRequestForTest('', request);
+    void refuse(String id) => service.handleIncomingFrameForTest({
+      'type': 'status',
+      'content': 'error',
+      'pre_accept_rejection': true,
+      'request_id': id,
+      'client_request_id': id,
+      'conversation_id': '',
+    });
+    String draft() =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+    refuse('stale-request');
+    await tester.pump();
+    expect(draft(), isEmpty);
+    refuse(request);
+    await tester.pumpAndSettle();
+    expect(draft(), '  Draft to keep  ');
+    expect(find.byType(ChatBubble), findsNothing);
+    await tester.enterText(find.byType(TextField), 'Later draft');
+    refuse(request);
+    await tester.pump();
+    expect(draft(), 'Later draft');
+    await _disposeChatHarness(tester, harness);
   });
 
   testWidgets('an empty discussion only leaves the composer available', (

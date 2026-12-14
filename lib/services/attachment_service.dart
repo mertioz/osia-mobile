@@ -10,6 +10,7 @@ const int attachmentProtocolVersion = 1;
 const int attachmentMaxFiles = 10;
 const int attachmentMaxBytes = 20 * 1024 * 1024;
 const int attachmentChunkBytes = 20 * 1024;
+const int attachmentAckWindow = 16;
 const int attachmentMaxDisplayNameChars = 180;
 const int attachmentMaxMimeChars = 127;
 const Duration attachmentBatchTtl = Duration(minutes: 15);
@@ -64,8 +65,22 @@ class AttachmentCancellation {
 Future<String> ensureAttachmentTransportReady({
   required Future<void> Function() ensureConnected,
   required String Function() transportSession,
+  AttachmentCancellation? cancellation,
 }) async {
-  await ensureConnected();
+  if (cancellation?.isCanceled == true) {
+    throw const AttachmentException('canceled');
+  }
+  try {
+    await Future.any<void>([
+      ensureConnected(),
+      if (cancellation != null) cancellation.whenCanceled,
+    ]);
+  } on Object {
+    throw const AttachmentException('transport_unavailable');
+  }
+  if (cancellation?.isCanceled == true) {
+    throw const AttachmentException('canceled');
+  }
   final session = transportSession();
   if (session.isEmpty) {
     throw const AttachmentException('transport_unavailable');
@@ -143,9 +158,9 @@ String attachmentSafeDisplayName(String value) {
   var name = value.replaceAll('\\', '/').split('/').last;
   if (name.length >= 2 && name[1] == ':') name = name.substring(2);
   name = name
-      .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+      .replaceAll(RegExp(r'[\p{Cc}\p{Cf}]', unicode: true), '')
       .replaceAll(RegExp(r'[<>:"/\\|?*]'), '')
-      .replaceAll('..', '.')
+      .replaceAll(RegExp(r'\.{2,}'), '.')
       .trim();
   name = name.replaceAll(RegExp(r'^[ .]+|[ .]+$'), '');
   if (name.isEmpty) name = 'attachment.bin';
@@ -258,6 +273,36 @@ class AttachmentPreparer {
   AttachmentPreparer({required this.root, DateTime Function()? now})
     : now = now ?? DateTime.now;
 
+  /// Interrupt a pending platform read even if the source emits no more data.
+  Stream<List<int>> _read(
+    AttachmentSource source,
+    AttachmentCancellation? cancellation,
+  ) async* {
+    final iterator = StreamIterator(source.openRead());
+    if (cancellation != null) {
+      unawaited(
+        cancellation.whenCanceled.then<void>((_) async {
+          try {
+            await iterator.cancel();
+          } on Object {
+            // A disconnected picker may already have torn down its stream.
+          }
+        }),
+      );
+    }
+    try {
+      while (await iterator.moveNext()) {
+        if (cancellation?.isCanceled == true) break;
+        yield iterator.current;
+      }
+    } finally {
+      await iterator.cancel();
+    }
+    if (cancellation?.isCanceled == true) {
+      throw const AttachmentException('canceled');
+    }
+  }
+
   Future<List<PreparedAttachment>> prepare(
     List<AttachmentSource> sources, {
     List<PreparedAttachment> existing = const [],
@@ -289,8 +334,12 @@ class AttachmentPreparer {
       }
     }
 
-    await root.create(recursive: true);
-    await cleanupAttachmentStaging(root, now: now());
+    try {
+      await root.create(recursive: true);
+      await cleanupAttachmentStaging(root, now: now());
+    } on FileSystemException {
+      throw const AttachmentException('temporary_storage_failed');
+    }
     final prepared = <PreparedAttachment>[];
     var completedBytes = existing.fold<int>(
       0,
@@ -327,7 +376,8 @@ class AttachmentPreparer {
         try {
           await staged.create(exclusive: true);
           sink = staged.openWrite(mode: FileMode.writeOnly);
-          await for (final rawChunk in source.openRead()) {
+          var buffered = 0;
+          await for (final rawChunk in _read(source, cancellation)) {
             if (cancellation?.isCanceled == true) {
               throw const AttachmentException('canceled');
             }
@@ -346,6 +396,11 @@ class AttachmentPreparer {
             }
             hashSink.add(chunk);
             sink.add(chunk);
+            buffered += chunk.length;
+            if (buffered >= 256 * 1024) {
+              await sink.flush();
+              buffered = 0;
+            }
             onProgress?.call(
               AttachmentProgress(
                 phase: AttachmentPhase.hashing,
@@ -360,6 +415,9 @@ class AttachmentPreparer {
           await sink.close();
           sink = null;
           hashSink.close();
+          if (cancellation?.isCanceled == true) {
+            throw const AttachmentException('canceled');
+          }
           if (byteCount == 0) {
             throw AttachmentException('empty_file', displayName: safeName);
           }
@@ -526,50 +584,105 @@ class AttachmentTransferClient {
     final accept = Completer<Map<String, dynamic>>();
     final committed = Completer<Map<String, dynamic>>();
     final failed = Completer<Map<String, dynamic>>();
-    late final StreamSubscription<Map<String, dynamic>> subscription;
-    subscription = events.listen((event) {
-      if (event['batch_id'] != batchId) return;
-      final type = event['type']?.toString() ?? '';
-      if (type == 'attachment_batch_accept' && !accept.isCompleted) {
-        accept.complete(event);
-      } else if (type == 'attachment_batch_commit_ack' &&
-          !committed.isCompleted) {
-        committed.complete(event);
-      } else if ((type == 'attachment_batch_reject' ||
-              type == 'attachment_batch_failed') &&
-          !failed.isCompleted) {
-        failed.complete(event);
+    var committing = false;
+    final requestWindow = expectedSession.startsWith('lan:');
+    Completer<Map<String, dynamic>>? chunkReceipt;
+    void channelClosed() {
+      if (!failed.isCompleted) {
+        failed.complete({'category': 'transport_changed'});
       }
-    });
+    }
 
-    Future<bool> send(Map<String, dynamic> frame) async {
+    final subscription = events.listen(
+      (event) {
+        if (event['batch_id'] != batchId ||
+            (event['client_request_id'] ?? event['request_id']) !=
+                clientRequestId ||
+            (event.containsKey('request_id') &&
+                event['request_id'] != clientRequestId) ||
+            (event.containsKey('conversation_id') &&
+                event['conversation_id'] != conversationId) ||
+            (event.containsKey('protocol_version') &&
+                event['protocol_version'] != attachmentProtocolVersion) ||
+            (event.containsKey('attachment_purpose') &&
+                event['attachment_purpose'] != 'chat')) {
+          return;
+        }
+        final type = event['type']?.toString() ?? '';
+        if (type == 'attachment_batch_accept' &&
+            sequence == 1 &&
+            !accept.isCompleted &&
+            (!event.containsKey('sequence') || event['sequence'] == 1)) {
+          accept.complete(event);
+        } else if (type == 'attachment_chunk_ack' &&
+            event['sequence'] == sequence &&
+            event['conversation_id'] == conversationId &&
+            chunkReceipt?.isCompleted == false) {
+          chunkReceipt!.complete(event);
+        } else if (type == 'attachment_batch_commit_ack' &&
+            committing &&
+            (!event.containsKey('sequence') || event['sequence'] == sequence) &&
+            !committed.isCompleted) {
+          committed.complete(event);
+        } else if ((type == 'attachment_batch_reject' ||
+                type == 'attachment_batch_failed') &&
+            !failed.isCompleted) {
+          failed.complete(event);
+        }
+      },
+      onDone: channelClosed,
+      onError: (Object _) => channelClosed(),
+    );
+
+    void requireCurrent() {
       if (cancellation?.isCanceled == true) {
         throw const AttachmentException('canceled');
       }
       if (transportSession() != expectedSession) {
         throw const AttachmentException('transport_changed');
       }
-      if (!await sendFrame(frame, expectedSession)) {
+    }
+
+    Future<void> send(Map<String, dynamic> frame) async {
+      requireCurrent();
+      if (failed.isCompleted) {
+        final failure = await failed.future;
+        throw AttachmentException(
+          failure['category']?.toString() ?? 'remote_rejected',
+        );
+      }
+      final bool sent;
+      try {
+        sent = await sendFrame(frame, expectedSession).timeout(responseTimeout);
+      } on TimeoutException {
+        throw const AttachmentException('response_timeout');
+      } on Object {
         throw const AttachmentException('transfer_failed');
       }
-      return true;
+      requireCurrent();
+      if (!sent) throw const AttachmentException('transfer_failed');
     }
 
     Future<Map<String, dynamic>> waitFor(
       Completer<Map<String, dynamic>> success,
     ) async {
-      final result = await Future.any<Object>([
-        success.future.then<Object>((value) => _TransferSignal(true, value)),
-        failed.future.then<Object>((value) => _TransferSignal(false, value)),
-        if (cancellation != null)
-          cancellation.whenCanceled.then<Object>(
-            (_) => const AttachmentException('canceled'),
-          ),
-        Future<Object>.delayed(
-          responseTimeout,
-          () => const AttachmentException('response_timeout'),
-        ),
-      ]);
+      final result =
+          await Future.any<Object>([
+            success.future.then<Object>(
+              (value) => _TransferSignal(true, value),
+            ),
+            failed.future.then<Object>(
+              (value) => _TransferSignal(false, value),
+            ),
+            if (cancellation != null)
+              cancellation.whenCanceled.then<Object>(
+                (_) => const AttachmentException('canceled'),
+              ),
+          ]).timeout(
+            responseTimeout,
+            onTimeout: () => const AttachmentException('response_timeout'),
+          );
+      requireCurrent();
       if (result is AttachmentException) throw result;
       final signal = result as _TransferSignal;
       if (!signal.success) {
@@ -587,6 +700,7 @@ class AttachmentTransferClient {
         'type': 'attachment_batch_prepare',
         ...common(),
         'source_device_role': 'mobile',
+        if (requestWindow) 'ack_window': attachmentAckWindow,
         'file_count': files.length,
         'aggregate_size': aggregateSize,
         'created_at': createdAt.toIso8601String(),
@@ -607,9 +721,18 @@ class AttachmentTransferClient {
             },
         ],
       });
-      await waitFor(accept);
+      final accepted = await waitFor(accept);
+      if ((accepted.containsKey('file_count') &&
+              accepted['file_count'] != files.length) ||
+          (accepted.containsKey('aggregate_size') &&
+              accepted['aggregate_size'] != aggregateSize)) {
+        throw const AttachmentException('accept_mismatch');
+      }
 
+      final windowed =
+          requestWindow && accepted['ack_window'] == attachmentAckWindow;
       var uploadedBytes = 0;
+      var sentChunks = 0;
       for (var fileIndex = 0; fileIndex < files.length; fileIndex++) {
         final file = files[fileIndex];
         await send(<String, dynamic>{
@@ -618,6 +741,8 @@ class AttachmentTransferClient {
           'file_id': file.fileId,
           'logical_order': fileIndex,
         });
+        final digest = _DigestSink();
+        final hasher = sha256.startChunkedConversion(digest);
         final reader = await File(file.stagedPath).open();
         try {
           var chunkIndex = 0;
@@ -631,9 +756,24 @@ class AttachmentTransferClient {
                 displayName: file.displayName,
               );
             }
+            hasher.add(bytes);
+            if (offset + bytes.length == file.byteSize) {
+              hasher.close();
+              if (digest.value.toString() != file.sha256) {
+                throw AttachmentException(
+                  'staged_file_changed',
+                  displayName: file.displayName,
+                );
+              }
+            }
+            sentChunks++;
+            if (windowed && sentChunks % attachmentAckWindow == 0) {
+              chunkReceipt = Completer<Map<String, dynamic>>();
+            }
             await send(<String, dynamic>{
               'type': 'attachment_file_chunk',
               ...common(),
+              if (windowed) 'ack_window': attachmentAckWindow,
               'file_id': file.fileId,
               'chunk_index': chunkIndex,
               'expected_chunk_count': file.expectedChunkCount,
@@ -644,6 +784,14 @@ class AttachmentTransferClient {
             offset += bytes.length;
             uploadedBytes += bytes.length;
             chunkIndex++;
+            final window = chunkReceipt;
+            if (window != null) {
+              final receipt = await waitFor(window);
+              chunkReceipt = null;
+              if (receipt['received_bytes'] != uploadedBytes) {
+                throw const AttachmentException('chunk_ack_mismatch');
+              }
+            }
             onProgress?.call(
               AttachmentProgress(
                 phase: AttachmentPhase.uploading,
@@ -653,9 +801,6 @@ class AttachmentTransferClient {
                 totalFiles: files.length,
               ),
             );
-            if (failed.isCompleted) {
-              await waitFor(Completer<Map<String, dynamic>>());
-            }
           }
           if (await reader.position() != file.byteSize ||
               await File(file.stagedPath).length() != file.byteSize) {
@@ -685,6 +830,7 @@ class AttachmentTransferClient {
           totalFiles: files.length,
         ),
       );
+      committing = true;
       await send(<String, dynamic>{
         'type': 'attachment_batch_commit',
         ...common(),
@@ -700,6 +846,7 @@ class AttachmentTransferClient {
       if (ackFiles is! List || ackFiles.length != files.length) {
         throw const AttachmentException('commit_ack_mismatch');
       }
+      final verifiedIds = <String>{};
       for (var index = 0; index < files.length; index++) {
         final acknowledged = ackFiles[index];
         if (acknowledged is! Map ||
@@ -707,6 +854,8 @@ class AttachmentTransferClient {
             acknowledged['logical_order'] != index ||
             acknowledged['byte_size'] != files[index].byteSize ||
             acknowledged['hash_match'] != true ||
+            acknowledged['attachment_id'] is! String ||
+            !verifiedIds.add(acknowledged['attachment_id'] as String) ||
             !RegExp(
               r'^att_[0-9a-f]{32}$',
             ).hasMatch(acknowledged['attachment_id']?.toString() ?? '')) {
@@ -731,7 +880,14 @@ class AttachmentTransferClient {
         transportSession: expectedSession,
         finalSequence: sequence,
       );
-    } on AttachmentException catch (error) {
+    } on Object catch (failure) {
+      final error = failure is AttachmentException
+          ? failure
+          : AttachmentException(
+              failure is FileSystemException
+                  ? 'staged_file_changed'
+                  : 'transfer_failed',
+            );
       onProgress?.call(
         AttachmentProgress(
           phase: error.category == 'canceled'
@@ -744,7 +900,7 @@ class AttachmentTransferClient {
           category: error.category,
         ),
       );
-      rethrow;
+      throw error;
     } finally {
       if (!committedSuccessfully && transportSession() == expectedSession) {
         final cancelFrame = <String, dynamic>{
@@ -753,7 +909,10 @@ class AttachmentTransferClient {
           'category': cancellation?.isCanceled == true ? 'canceled' : 'failed',
         };
         try {
-          await sendFrame(cancelFrame, expectedSession);
+          await sendFrame(
+            cancelFrame,
+            expectedSession,
+          ).timeout(responseTimeout);
         } on Object {
           // Transport failure already makes the batch terminal locally.
         }
@@ -780,7 +939,7 @@ class AttachmentTransferClient {
         'sequence': result.finalSequence + 1,
         'attachment_purpose': 'chat',
         'category': category,
-      }, result.transportSession);
+      }, result.transportSession).timeout(responseTimeout);
     } on Object {
       return false;
     }

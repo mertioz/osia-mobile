@@ -5,6 +5,97 @@ import 'package:osia_mobile/theme.dart';
 import 'package:osia_mobile/widgets/glass_input_bar.dart';
 
 void main() {
+  testWidgets('short viewport reserves space for the draft and send controls', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 250));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = TextEditingController(text: 'Compare');
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _host(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 250),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: GlassInputBar(
+            textController: controller,
+            isRecording: false,
+            hasText: true,
+            onSend: () {},
+            onMicTap: () {},
+            onAttach: () {},
+            modelLabel: 'Model',
+            onModelTap: () {},
+            pendingAttachments: List.generate(
+              10,
+              (i) =>
+                  ComposerAttachment(displayName: 'Doc-$i.txt', byteSize: 1024),
+            ),
+            attachmentStatus: 'Uploading…',
+            attachmentBusy: true,
+            attachmentProgress: 0.6,
+            onCancelAttachment: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getBottomLeft(find.byIcon(Icons.arrow_upward_rounded)).dy,
+      lessThanOrEqualTo(250),
+    );
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Compare'), findsOneWidget);
+  });
+
+  testWidgets(
+    'ten files remain removable on a compact screen without clipping the composer',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 480));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = TextEditingController(text: 'Draft');
+      addTearDown(controller.dispose);
+      int removed = -1;
+      await tester.pumpWidget(
+        _host(
+          GlassInputBar(
+            textController: controller,
+            isRecording: false,
+            hasText: true,
+            onSend: () {},
+            onMicTap: () {},
+            onAttach: () {},
+            modelLabel: 'Model',
+            onModelTap: () {},
+            pendingAttachments: List.generate(
+              10,
+              (i) => ComposerAttachment(
+                displayName: 'Document-$i.txt',
+                byteSize: 400,
+              ),
+            ),
+            onRemoveAttachment: (i) => removed = i,
+            attachmentStatus: 'Upload failed',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(tester.getSize(find.byType(GlassInputBar)).height, lessThan(360));
+      await tester.drag(
+        find.byKey(const Key('attachment-list')),
+        const Offset(0, -360),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_semanticsLabel('Remove Document-9.txt'));
+      expect(removed, 9);
+      expect(controller.text, 'Draft');
+    },
+  );
   testWidgets(
     'multi-file composer is accessible, removable, and preserves draft',
     (tester) async {
