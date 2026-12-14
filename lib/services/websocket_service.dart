@@ -452,6 +452,67 @@ class ConversationFolder {
   }
 }
 
+ConversationsMessage _conversationSnapshot(Map<String, dynamic> frame) {
+  final raw = frame['items'] ?? frame['conversations'];
+  final rawFolders = frame['folders'] ?? const [];
+  final items = <Conversation>[];
+  final folders = <ConversationFolder>[];
+  final ids = <String>{};
+  final folderIds = <String>{};
+  var issue = (frame['snapshot_error'] ?? '').toString();
+  final revision = int.tryParse((frame['snapshot_revision'] ?? 0).toString());
+  if (raw is! List || rawFolders is! List || revision == null || revision < 0) {
+    if (issue.isEmpty) issue = 'invalid_snapshot';
+  } else {
+    try {
+      for (final item in rawFolders) {
+        if (item is! Map || item['id'] is! String) {
+          issue = 'invalid_snapshot';
+          continue;
+        }
+        final folder = ConversationFolder.fromJson(
+          item.cast<String, dynamic>(),
+        );
+        if (folder.id.trim().isEmpty || !folderIds.add(folder.id)) {
+          issue = 'invalid_snapshot';
+          continue;
+        }
+        folders.add(folder);
+      }
+      for (final item in raw) {
+        if (item is! Map || item['id'] is! String) {
+          issue = 'invalid_snapshot';
+          continue;
+        }
+        final chat = Conversation.fromJson(item.cast<String, dynamic>());
+        if (chat.id.trim().isEmpty ||
+            !ids.add(chat.id) ||
+            (chat.folderId != null && !folderIds.contains(chat.folderId))) {
+          issue = 'invalid_snapshot';
+          continue;
+        }
+        items.add(chat);
+      }
+    } on Object {
+      issue = 'invalid_snapshot';
+    }
+  }
+  return ConversationsMessage(
+    items,
+    folders: folders,
+    version: int.tryParse((frame['version'] ?? 1).toString()) ?? 1,
+    snapshotRevision: revision ?? 0,
+    operationId: (frame['operation_id'] ?? '').toString(),
+    snapshotError: issue,
+    mutationError: (frame['mutation_error'] ?? '').toString(),
+    controlConversationId: (frame['control_conversation_id'] ?? '').toString(),
+    controlError: (frame['control_error'] ?? '').toString(),
+    compactConversationId: (frame['compact_conversation_id'] ?? '').toString(),
+    compactChanged: frame['compact_changed'] == true,
+    compactError: (frame['compact_error'] ?? '').toString(),
+  );
+}
+
 /// Full list of conversations sent by the server (typically after auth).
 class ConversationsMessage extends OsiaMessage {
   final List<Conversation> conversations;
@@ -459,6 +520,8 @@ class ConversationsMessage extends OsiaMessage {
   final int version;
   final int snapshotRevision;
   final String operationId;
+  final String snapshotError;
+  final String mutationError;
   final String controlConversationId;
   final String controlError;
   final String compactConversationId;
@@ -471,6 +534,8 @@ class ConversationsMessage extends OsiaMessage {
     this.version = 1,
     this.snapshotRevision = 0,
     this.operationId = '',
+    this.snapshotError = '',
+    this.mutationError = '',
     this.controlConversationId = '',
     this.controlError = '',
     this.compactConversationId = '',
@@ -4533,7 +4598,14 @@ class WebSocketService {
       if (message is ConversationsMessage &&
           message.operationId == operationId &&
           !completer.isCompleted) {
-        completer.complete(message);
+        if (message.snapshotError.isNotEmpty &&
+            request['type'] == 'get_conversation_snapshot') {
+          completer.completeError(
+            StateError('Incomplete PC conversation list'),
+          );
+        } else {
+          completer.complete(message);
+        }
       }
     });
     if (!_send({...request, 'operation_id': operationId})) {
@@ -4555,11 +4627,16 @@ class WebSocketService {
   /// Ask the server to delete a conversation.
   String sendDeleteConversation(String id, {String? operationId}) {
     final op = _conversationFolderOperationId(operationId);
-    _send({'type': 'delete_conversation', 'id': id, 'operation_id': op});
-    return op;
+    final sent = _send({
+      'type': 'delete_conversation',
+      'id': id,
+      'operation_id': op,
+    });
+    return sent ? op : '';
   }
 
-  void _clearConversationAfterDeletion(String id) {
+  /// Called after a successful receipt or confirmed absence in a complete snapshot.
+  void clearConversationAfterDeletion(String id) {
     clearConvBuffer(id);
     clearPending(id);
     _forgetConversationRequest(id);
@@ -4584,12 +4661,12 @@ class WebSocketService {
 
   String sendCreateConversationFolder(String name, {String? operationId}) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'create_conversation_folder',
       'name': name,
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendRenameConversationFolder(
@@ -4598,13 +4675,13 @@ class WebSocketService {
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'rename_conversation_folder',
       'folder_id': folderId,
       'name': name,
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendConversationFolderCollapsed(
@@ -4628,13 +4705,13 @@ class WebSocketService {
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'set_conversation_folder_context',
       'folder_id': folderId,
       'allow_folder_context': allow,
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendReorderConversationFolders(
@@ -4642,12 +4719,12 @@ class WebSocketService {
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'reorder_conversation_folders',
       'folder_ids': List<String>.of(folderIds),
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendMoveConversationToFolder(
@@ -4656,51 +4733,55 @@ class WebSocketService {
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'move_conversation_to_folder',
       'conversation_id': conversationId,
       'folder_id': folderId,
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendNewConversationInProject(String folderId, {String? operationId}) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'new_conversation_in_project',
       'folder_id': folderId,
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendDeleteConversationProject(
     String folderId, {
     required int expectedCount,
+    List<String>? expectedIds,
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'delete_conversation_project',
       'folder_id': folderId,
       'expected_count': expectedCount,
+      if (expectedIds != null) 'expected_ids': List<String>.of(expectedIds),
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   String sendBulkDeleteUngroupedConversations({
     required int expectedCount,
+    List<String>? expectedIds,
     String? operationId,
   }) {
     final op = _conversationFolderOperationId(operationId);
-    _send({
+    final sent = _send({
       'type': 'bulk_delete_ungrouped_conversations',
       'expected_count': expectedCount,
+      if (expectedIds != null) 'expected_ids': List<String>.of(expectedIds),
       'operation_id': op,
     });
-    return op;
+    return sent ? op : '';
   }
 
   /// Ask the server for the list of available models.
@@ -8346,69 +8427,13 @@ class WebSocketService {
             _folderToggleRejected.add(json['operation_id'] as String);
           }
         case 'conversations':
-          final raw = json['items'] ?? json['conversations'];
-          if (raw is List) {
-            final list = raw
-                .whereType<Map>()
-                .map((e) => Conversation.fromJson(e.cast<String, dynamic>()))
-                .toList();
-            final rawFolders = json['folders'];
-            final folders = rawFolders is List
-                ? rawFolders
-                      .whereType<Map>()
-                      .map(
-                        (e) => ConversationFolder.fromJson(
-                          e.cast<String, dynamic>(),
-                        ),
-                      )
-                      .where((folder) => folder.id.isNotEmpty)
-                      .toList()
-                : const <ConversationFolder>[];
-            final version = switch (json['version']) {
-              final int value => value,
-              final num value => value.toInt(),
-              _ => int.tryParse((json['version'] ?? '').toString()) ?? 1,
-            };
-            final snapshotRevision = switch (json['snapshot_revision']) {
-              final int value => value,
-              final num value => value.toInt(),
-              _ =>
-                int.tryParse((json['snapshot_revision'] ?? '').toString()) ?? 0,
-            };
-            debugPrint(
-              '[OSIA WS] conversations received: ${list.length} item(s), '
-              '${folders.length} folder(s)',
-            );
-            if (list.isNotEmpty) {
-              debugPrint('[OSIA WS]   first conversation metadata received');
-            }
-            _emit(
-              ConversationsMessage(
-                list,
-                folders: folders,
-                version: version,
-                snapshotRevision: snapshotRevision,
-                operationId: (json['operation_id'] ?? '').toString(),
-                controlConversationId: (json['control_conversation_id'] ?? '')
-                    .toString(),
-                controlError: (json['control_error'] ?? '').toString(),
-                compactConversationId: (json['compact_conversation_id'] ?? '')
-                    .toString(),
-                compactChanged: json['compact_changed'] == true,
-                compactError: (json['compact_error'] ?? '').toString(),
-              ),
-            );
-          } else {
-            debugPrint(
-              '[OSIA WS] conversations message had no list payload: keys=${json.keys.toList()}',
-            );
-          }
+          _emit(_conversationSnapshot(json));
         case 'conversation_deleted':
           final id = (json['id'] ?? '').toString();
           final success = json['success'] == true;
           final error = (json['error'] ?? '').toString();
-          if ((success || error == 'conversation_not_found') && id.isNotEmpty) {
-            _clearConversationAfterDeletion(id);
+          if (success && id.isNotEmpty) {
+            clearConversationAfterDeletion(id);
           }
           _emit(
             ConversationDeletedMessage(
@@ -8436,7 +8461,7 @@ class WebSocketService {
           final success = json['success'] == true;
           if (success) {
             for (final id in deletedIds) {
-              _clearConversationAfterDeletion(id);
+              clearConversationAfterDeletion(id);
             }
           }
           _emit(
@@ -8589,7 +8614,9 @@ class WebSocketService {
               rawMemory['entries'] is List &&
               (rawMemory['entries'] as List).every((item) => item is Map)) {
             final current = _memorySnapshot?.updatedAt;
-            final stamp = DateTime.tryParse(rawMemory['updated_at']?.toString() ?? '');
+            final stamp = DateTime.tryParse(
+              rawMemory['updated_at']?.toString() ?? '',
+            );
             if (current != null && (stamp == null || stamp.isBefore(current))) {
               return;
             }

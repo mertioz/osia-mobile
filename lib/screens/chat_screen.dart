@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -116,6 +117,8 @@ class ChatScreen extends StatefulWidget {
   /// screen on first launch. When present it is reused as-is instead of
   /// opening a new socket (see [_ChatScreenState._initConnection]).
   final ChatHandoff? handoff;
+  @visibleForTesting
+  final AudioService? audioService;
 
   const ChatScreen({
     super.key,
@@ -125,6 +128,7 @@ class ChatScreen extends StatefulWidget {
     required this.connectionLifecycle,
     required this.backgroundConnectionService,
     this.handoff,
+    this.audioService,
   });
 
   @override
@@ -134,7 +138,11 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   // Services
   late ws.WebSocketService _wsService;
-  final AudioService _audioService = AudioService();
+  late final AudioService _audioService;
+  late final AppLifecycleListener _voiceLifecycle;
+  String? _voiceRequestId;
+  String? _voiceConversation;
+  bool _voiceTransition = false;
   late final OsiaNotificationService _notificationService;
 
   // State
@@ -263,7 +271,9 @@ class _ChatScreenState extends State<ChatScreen> {
       <String, ({String operationId, bool collapsed})>{};
   List<ws.Conversation>? _drawerConversationSource;
   List<ws.ConversationFolder>? _drawerFolderSource;
-  Locale? _drawerLocale;
+  String? _drawerLanguage;
+  bool _historyUnavailable = false;
+  bool _refreshingHistory = false;
   List<_ConversationDrawerEntry> _drawerEntries = const [];
   Map<Key, int> _drawerIndices = const {};
   int _conversationFolderSnapshotRevision = -1;
@@ -282,7 +292,13 @@ class _ChatScreenState extends State<ChatScreen> {
   final Map<String, _ConversationDeleteDiagnostic>
   _conversationDeleteDiagnostics = <String, _ConversationDeleteDiagnostic>{};
   int _conversationSelectionEpoch = 0;
-  String? _activeConversationId;
+  String? _displayedConversationId;
+  String? get _activeConversationId => _displayedConversationId;
+  set _activeConversationId(String? value) {
+    if (value != _displayedConversationId) _discardRecording();
+    _displayedConversationId = value;
+  }
+
   String? _activeConversationTitle;
   // The conversation whose history we've asked the server for and are still
   // waiting on (`load_conversation` sent, `conversation_history` not yet
@@ -304,6 +320,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // sheet notes that the chosen model is overridden by the configured chain.
   // Tracked via [configStream]; requested on connect.
   bool _aiHierarchyEnabled = false;
+  bool _clock12h = false;
   ws.OsiaReasoningConfig _reasoning = const ws.OsiaReasoningConfig();
   bool _reasoningConfigLoaded = false;
   // Active notifier for the open model-selector sheet, if any. Lets the
@@ -435,6 +452,11 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _audioService = widget.audioService ?? AudioService();
+    _voiceLifecycle = AppLifecycleListener(
+      onHide: _discardRecording,
+      onPause: _discardRecording,
+    );
     _slashPaletteController.addListener(_onSlashPaletteChanged);
     widget.languageController.addListener(_onLanguageChanged);
     _notificationService = OsiaNotificationService(storage: widget.storage);
@@ -491,7 +513,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _initConnection() async {
     final handoff = _pendingHandoff;
-    _pendingHandoff = null;
+    final storage = widget.storage;
 
     // Read persisted prefs defensively. A keystore change (app reinstall /
     // Android Keystore rotation) can leave secure-storage values
@@ -501,15 +523,15 @@ class _ChatScreenState extends State<ChatScreen> {
     String? ip;
     String? token;
     try {
-      ip = await widget.storage.getTailscaleIp();
-      token = await widget.storage.getToken();
-      _selectedModel = await widget.storage.getSelectedModel();
+      ip = await storage.getTailscaleIp();
+      token = await storage.getToken();
+      _selectedModel = await storage.getSelectedModel();
       // Re-read on every (re)connection so a toggle change in Settings is
       // picked up when the chat screen rebuilds its connection.
-      _autoTts = await widget.storage.getAutoTts();
+      _autoTts = await storage.getAutoTts();
     } catch (e) {
       debugPrint(
-        '[OSIA Chat] storage read failed during init: $e — using defaults',
+        '[OSIA Chat] storage unavailable during init (${e.runtimeType}).',
       );
       // WOR-78 Fix B: when the preference is unreadable, default auto-TTS OFF
       // (don't auto-read aloud on an unknown state).
@@ -519,6 +541,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // WOR-64: the server host is no longer persisted — it is resolved fresh
     // from the token on every connect. Only the token gates readiness, so a
     // user with a valid token is never wrongly bounced to /connection.
+    if (!mounted) return;
     if (token == null || token.isEmpty) {
       if (mounted) {
         Navigator.of(context).pushReplacementNamed('/connection');
@@ -529,6 +552,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // closure below sees a non-nullable value (closures don't inherit flow
     // promotion of a non-final local).
     final authToken = token;
+    _pendingHandoff = null;
 
     // Reuse the validated, still-open socket the connection screen handed
     // over, rather than opening a second connection (the close+reopen race
@@ -550,6 +574,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     _connSub = _wsService.connectionStream.listen((state) {
       if (state != ws.ConnectionState.connected) {
+        _discardRecording();
         _pendingFolderToggles.clear();
         _drawerFolderSource = null;
         _attachmentCancellation?.cancel();
@@ -583,6 +608,7 @@ class _ChatScreenState extends State<ChatScreen> {
             if (pendingBulkDelete != null) {
               _wsService.sendBulkDeleteUngroupedConversations(
                 expectedCount: _bulkDeleteExpectedCount ?? 0,
+                expectedIds: _pendingBulkDeletion?.affectedIds.toList(),
                 operationId: pendingBulkDelete,
               );
             }
@@ -667,6 +693,9 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         setState(() {
           _aiHierarchyEnabled = cfg.aiHierarchyEnabled;
+          if (cfg.settings.containsKey('time_format')) {
+            _clock12h = cfg.settings['time_format'] == '12h';
+          }
           _reasoning = cfg.reasoning;
           _reasoningConfigLoaded = true;
           _slashAvailability = cfg.slashCommands;
@@ -749,7 +778,9 @@ class _ChatScreenState extends State<ChatScreen> {
       try {
         await _audioService.playMp3(data);
       } catch (error) {
-        debugPrint('[OSIA Chat] queued audio playback failed: $error');
+        debugPrint(
+          '[OSIA Chat] queued audio playback failed (${error.runtimeType}).',
+        );
       }
     }());
   }
@@ -788,8 +819,8 @@ class _ChatScreenState extends State<ChatScreen> {
       ):
         debugPrint(
           '[OSIA DeleteTrace] origin=${operationId.startsWith('desktop_') ? 'PC' : 'Mobile'} '
-          'phase=ack_received conversation_id=$id operation_id=$operationId '
-          'success=$success snapshot_revision=$snapshotRevision error=$error',
+          'phase=ack_received '
+          'success=$success snapshot_revision=$snapshotRevision',
         );
         _resolveConversationDeletion(
           id,
@@ -1182,7 +1213,39 @@ class _ChatScreenState extends State<ChatScreen> {
         :final folders,
         :final snapshotRevision,
         :final operationId,
+        :final snapshotError,
+        :final mutationError,
       ):
+        if (mutationError.isNotEmpty) {
+          if (_projectCreateOperationId == operationId) {
+            _projectCreateOperationId = null;
+            _projectCreateName = null;
+          }
+          if (_projectNewChatOperationId == operationId) {
+            _projectNewChatOperationId = null;
+          }
+          if (_projectDeleteOperationId == operationId) {
+            _projectDeleteOperationId = null;
+          }
+          _showProjectFailure();
+        }
+        // A missing entry in a partial read proves nothing about its deletion.
+        // Leave the active turn, drafts and pending operations intact.
+        if (snapshotError.isNotEmpty) {
+          setState(() {
+            _historyUnavailable = true;
+            if (snapshotError == 'history_incomplete' &&
+                _conversations.isEmpty &&
+                _conversationFolders.isEmpty &&
+                _pendingConversationDeletions.isEmpty &&
+                _pendingBulkDeletion == null &&
+                snapshotRevision >= _conversationFolderSnapshotRevision) {
+              _conversations = conversations;
+              _conversationFolders = folders;
+            }
+          });
+          break;
+        }
         final staleSnapshot =
             snapshotRevision < _conversationFolderSnapshotRevision;
         _logConversationListRefresh(
@@ -1250,6 +1313,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _clearActiveTurnProjection();
         }
         setState(() {
+          _historyUnavailable = false;
           _conversations = projectedConversations;
           _conversationFolders = orderedFolders;
           if (activeWasDeleted) {
@@ -1836,6 +1900,7 @@ class _ChatScreenState extends State<ChatScreen> {
     )) {
       return;
     }
+    if (event.busy) _discardRecording();
     final projection = _activeTurn;
     final cancellationWasRequested = projection?.cancellationRequested == true;
     final releaseCancelledOwnership =
@@ -2686,6 +2751,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
+    _discardRecording();
     _conversationSelectionEpoch++;
     if (conv.id != _activeConversationId) {
       _stopQueuedAudio();
@@ -2889,6 +2955,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
+    _discardRecording();
     _conversationSelectionEpoch++;
     _abandonQueuedAudio();
     if (_pendingAttachments.isNotEmpty) {
@@ -2950,10 +3017,14 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
+    final op = _wsService.sendNewConversationInProject(folder.id);
+    if (op.isEmpty) {
+      _showProjectFailure();
+      return;
+    }
+    _discardRecording();
     _conversationSelectionEpoch++;
-    _projectNewChatOperationId = _wsService.sendNewConversationInProject(
-      folder.id,
-    );
+    _projectNewChatOperationId = op;
     _clearSlashDraft();
     Navigator.of(context).maybePop();
   }
@@ -2965,6 +3036,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// clearing those methods perform.
   void _onNewChat() {
     if (!mounted) return;
+    _discardRecording();
     _conversationSelectionEpoch++;
     _abandonQueuedAudio();
     _clearAttachmentsWhenIdle = _attachmentBusy;
@@ -3067,10 +3139,21 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     debugPrint(
       '[OSIA DeleteTrace] origin=Mobile phase=ui_removed '
-      'conversation_id=${conv.id} operation_id=$operationId '
       'ui_removed_at=${snapshot.uiRemovedAt.toIso8601String()}',
     );
-    _wsService.sendDeleteConversation(conv.id, operationId: operationId);
+    final sent = _wsService.sendDeleteConversation(
+      conv.id,
+      operationId: operationId,
+    );
+    if (sent.isEmpty) {
+      _resolveConversationDeletion(
+        conv.id,
+        success: false,
+        error: 'not_sent',
+        operationId: operationId,
+      );
+      return;
+    }
     snapshot.timeout = Timer(
       const Duration(seconds: 8),
       () => unawaited(_reconcileConversationDeletionTimeout(conv.id)),
@@ -3231,12 +3314,15 @@ class _ChatScreenState extends State<ChatScreen> {
     if (success) {
       debugPrint(
         '[OSIA DeleteTrace] origin=${deletion == null ? 'PC' : 'Mobile'} '
-        'phase=ack_reconciled conversation_id=$id '
-        'operation_id=$operationId success=$success '
+        'phase=ack_reconciled '
+        'success=$success '
         'snapshot_revision=$snapshotRevision',
       );
       _pendingConversationDeletions.remove(id);
       deletion?.timeout?.cancel();
+      if (deletion?.awaitingCanonicalSnapshot == true) {
+        _wsService.clearConversationAfterDeletion(id);
+      }
       _advanceConversationSnapshotRevision(snapshotRevision);
       _recordConversationDeleteDiagnostic(
         id,
@@ -3352,6 +3438,7 @@ class _ChatScreenState extends State<ChatScreen> {
     required int acknowledgementRevision,
   }) {
     if (id.isEmpty) return;
+    if (!kDebugMode) return;
     final previous = _conversationDeleteDiagnostics[id];
     _conversationDeleteDiagnostics[id] = _ConversationDeleteDiagnostic(
       operationId: operationId.isNotEmpty
@@ -3376,16 +3463,15 @@ class _ChatScreenState extends State<ChatScreen> {
     required int snapshotRevision,
     required bool stale,
   }) {
-    if (_conversationDeleteDiagnostics.isEmpty) return;
+    if (!kDebugMode || _conversationDeleteDiagnostics.isEmpty) return;
     final ids = conversations.map((item) => item.id).toSet();
     for (final entry in _conversationDeleteDiagnostics.entries) {
       final diagnostic = entry.value;
       debugPrint(
         '[OSIA DeleteTrace] origin=${diagnostic.origin} phase=list_refresh '
-        'conversation_id=${entry.key} operation_id=${diagnostic.operationId} '
         'ui_removed_at=${diagnostic.uiRemovedAt?.toUtc().toIso8601String() ?? 'unknown'} '
         'ack_revision=${diagnostic.acknowledgementRevision} '
-        'source=pc_canonical snapshot_operation_id=$operationId '
+        'source=pc_canonical correlated=${diagnostic.operationId == operationId} '
         'snapshot_revision=$snapshotRevision '
         'conversation_present=${ids.contains(entry.key)} stale_snapshot=$stale',
       );
@@ -3396,8 +3482,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (deletedIds.isEmpty) return;
     debugPrint(
       '[OSIA DeleteTrace] phase=projection_delete '
-      'deleted_ids=${deletedIds.toList()} '
-      'before_ids=${_conversations.map((item) => item.id).toList()}',
+      'deleted_count=${deletedIds.length} before_count=${_conversations.length}',
     );
     final activeId = _activeConversationId;
     final activeWasDeleted = activeId != null && deletedIds.contains(activeId);
@@ -3420,7 +3505,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     debugPrint(
       '[OSIA DeleteTrace] phase=projection_delete_complete '
-      'remaining_ids=${_conversations.map((item) => item.id).toList()}',
+      'remaining_count=${_conversations.length}',
     );
   }
 
@@ -3700,7 +3785,9 @@ class _ChatScreenState extends State<ChatScreen> {
         final operationId = _wsService.sendCreateConversationFolder(
           projectName,
         );
-        if (mounted) {
+        if (mounted && operationId.isEmpty) {
+          _showProjectFailure();
+        } else if (mounted) {
           setState(() {
             _projectCreateOperationId = operationId;
             _projectCreateName = projectName;
@@ -3714,6 +3801,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _confirmBulkDeleteUngrouped() async {
     final strings = OsiaL10n.of(context);
+    if (_historyUnavailable) {
+      _showProjectFailure();
+      return;
+    }
     if (_bulkDeleteOperationId != null ||
         _pendingConversationDeletions.isNotEmpty) {
       _showConversationDeleteInProgress(strings);
@@ -3737,6 +3828,17 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (!mounted || confirmed != true || _bulkDeleteOperationId != null) {
+      return;
+    }
+    final selected = ungrouped.map((chat) => chat.id).toSet();
+    final current = _conversations
+        .where((chat) => chat.folderId == null)
+        .map((chat) => chat.id)
+        .toSet();
+    if (_historyUnavailable ||
+        current.length != selected.length ||
+        !current.containsAll(selected)) {
+      _showConversationDeleteFailure(strings);
       return;
     }
     final operationId =
@@ -3776,14 +3878,22 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     debugPrint(
       '[OSIA DeleteTrace] origin=Mobile phase=ui_removed '
-      'operation_id=$operationId action=bulk '
-      'conversation_ids=${ungrouped.map((item) => item.id).toList()} '
+      'action=bulk count=${ungrouped.length} '
       'ui_removed_at=${snapshot.uiRemovedAt.toIso8601String()}',
     );
-    _wsService.sendBulkDeleteUngroupedConversations(
+    final sent = _wsService.sendBulkDeleteUngroupedConversations(
       expectedCount: ungrouped.length,
+      expectedIds: selected.toList(),
       operationId: operationId,
     );
+    if (sent.isEmpty) {
+      _resolveBulkConversationDeletion(
+        operationId,
+        success: false,
+        error: 'not_sent',
+        deletedIds: const [],
+      );
+    }
   }
 
   Future<void> _moveConversationToFolder(ws.Conversation conv) async {
@@ -3819,7 +3929,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (folderId == null) return;
     final target = folderId == '__ungrouped__' ? null : folderId;
     if (target == conv.folderId) return;
-    _wsService.sendMoveConversationToFolder(conv.id, target);
+    if (mounted &&
+        _wsService.sendMoveConversationToFolder(conv.id, target).isEmpty) {
+      _showProjectFailure();
+    }
   }
 
   Future<void> _showConversationFolderActions(
@@ -3936,11 +4049,21 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
       );
+      if (!mounted) return;
       if (confirmed != true) return;
-      _projectDeleteOperationId = _wsService.sendDeleteConversationProject(
+      final op = _wsService.sendDeleteConversationProject(
         folder.id,
         expectedCount: count,
+        expectedIds: snapshot.conversations
+            .where((chat) => chat.folderId == folder.id)
+            .map((chat) => chat.id)
+            .toList(),
       );
+      if (op.isEmpty) {
+        _showProjectFailure();
+      } else {
+        _projectDeleteOperationId = op;
+      }
     } on Object {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -3995,7 +4118,12 @@ class _ChatScreenState extends State<ChatScreen> {
       if (name != null &&
           name.trim().isNotEmpty &&
           name.trim() != folder.name) {
-        _wsService.sendRenameConversationFolder(folder.id, name.trim());
+        if (mounted &&
+            _wsService
+                .sendRenameConversationFolder(folder.id, name.trim())
+                .isEmpty) {
+          _showProjectFailure();
+        }
       }
     } finally {
       controller.dispose();
@@ -4033,7 +4161,12 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (next != null && next != folder.allowFolderContext) {
-      _wsService.sendConversationFolderContextPolicy(folder.id, next);
+      if (mounted &&
+          _wsService
+              .sendConversationFolderContextPolicy(folder.id, next)
+              .isEmpty) {
+        _showProjectFailure();
+      }
     }
   }
 
@@ -4044,27 +4177,50 @@ class _ChatScreenState extends State<ChatScreen> {
     if (index < 0 || target < 0 || target >= ids.length) return;
     final value = ids.removeAt(index);
     ids.insert(target, value);
-    _wsService.sendReorderConversationFolders(ids);
+    if (_wsService.sendReorderConversationFolders(ids).isEmpty) {
+      _showProjectFailure();
+    }
+  }
+
+  void _showProjectFailure() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(OsiaL10n.of(context).projectChangeFailed)),
+      );
+  }
+
+  Future<void> _retryConversationList() async {
+    if (_refreshingHistory) return;
+    setState(() => _refreshingHistory = true);
+    try {
+      await _wsService.requestCanonicalConversationSnapshot();
+    } on Object {
+      // The persistent notice stays visible until a complete list arrives.
+    } finally {
+      if (mounted) setState(() => _refreshingHistory = false);
+    }
   }
 
   String _formatConversationDate(DateTime? date, OsiaStrings strings) {
     if (date == null) return '';
     final now = DateTime.now();
     final local = date.toLocal();
-    final today = DateTime(now.year, now.month, now.day);
-    final that = DateTime(local.year, local.month, local.day);
+    // Calendar days can last 23 or 25 hours across a daylight-saving change.
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final that = DateTime.utc(local.year, local.month, local.day);
     final diffDays = today.difference(that).inDays;
     if (diffDays == 0) {
-      final h = local.hour.toString().padLeft(2, '0');
-      final m = local.minute.toString().padLeft(2, '0');
-      return '${strings.today} $h:$m';
+      final time = MaterialLocalizations.of(context).formatTimeOfDay(
+        TimeOfDay.fromDateTime(local),
+        alwaysUse24HourFormat: !_clock12h,
+      );
+      return '${strings.today} $time';
     }
     if (diffDays == 1) return strings.yesterday;
-    if (diffDays < 7) return strings.daysAgo(diffDays);
-    final d = local.day.toString().padLeft(2, '0');
-    final mo = local.month.toString().padLeft(2, '0');
-    final y = local.year.toString();
-    return '$d/$mo/$y';
+    if (diffDays > 1 && diffDays < 7) return strings.daysAgo(diffDays);
+    return strings.shortDate(local.year, local.month, local.day);
   }
 
   void _addEntry(_ChatEntry entry) {
@@ -4406,6 +4562,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _submitComposer() {
+    _discardRecording();
     if (_handleLocalSlashAction()) return;
     if (_slashPaletteController.isOpen) {
       _slashPaletteController.activate();
@@ -5850,92 +6007,119 @@ class _ChatScreenState extends State<ChatScreen> {
     _speakRequested = true;
   }
 
+  void _discardRecording() {
+    if (_voiceRequestId == null) return;
+    _voiceRequestId = null;
+    _voiceConversation = null;
+    unawaited(_cancelCapture());
+  }
+
+  Future<void> _cancelCapture() async {
+    try {
+      await _audioService.cancelRecording();
+    } catch (error) {
+      debugPrint(
+        '[OSIA Chat] Recording cancellation failed (${error.runtimeType}).',
+      );
+    } finally {
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _voiceFailure({bool microphone = false}) {
+    final strings = OsiaL10n.of(context);
+    final denied = microphone && _audioService.isPermissionPermanentlyDenied;
+    final snackBar = denied
+        ? buildMicrophonePermissionDeniedSnackBar(
+            strings: strings,
+            onOpenSettings: () =>
+                unawaited(_audioService.openMicrophoneSettings()),
+          )
+        : SnackBar(
+            content: Text(
+              microphone ? strings.micUnavailable : strings.voiceNotSent,
+            ),
+          );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(snackBar);
+  }
+
   Future<void> _toggleRecording() async {
-    if (_audioService.isRecording) {
-      final base64Wav = await _audioService.stopRecording();
-      if (!mounted) return;
-      if (base64Wav != null && base64Wav.isNotEmpty) {
-        _wsService.setClientLocale(widget.languageController.code);
-        final voiceConv = _activeConversationId;
-        final voiceRequestId = ws.WebSocketService.newClientRequestId();
-        if (_activeConversationBusy) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('OSIA is still working in this conversation.'),
-            ),
-          );
-          setState(() {});
-          return;
-        }
-        if (!_wsService.sendAudio(
-          base64Wav,
-          conversationId: voiceConv,
-          clientRequestId: voiceRequestId,
-          ttsEnabled: _autoTts,
-        )) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('OSIA is still working in this conversation.'),
-            ),
-          );
-          setState(() {});
-          return;
-        }
-        _stopQueuedAudio();
-        _beginActiveTurnProjection(
-          requestId: voiceRequestId,
-          conversationId: voiceConv ?? '',
-        );
-        _pendingTurn = null;
-        _awaitingResponse = true;
-        _thinking = true;
-        _noResponse = false;
-        _chatDocumentProgress = null;
-        // WOR-75/WOR-53/WOR-62: mark the displayed conversation's turn in flight
-        // (see [_sendText]).
-        if (voiceConv != null && voiceConv.isNotEmpty) {
-          _wsService.markPending(voiceConv);
-        }
-        // WOR-75/WOR-53/WOR-62: user engaged LIVE — stand any recovery poll down
-        // (the live stream renders chunks; a later mid-turn disconnect re-arms it
-        // via the reconnect branch). Deliberately NOT started here.
-        _stopRecoveryPoll();
-        // Same as _sendText: a new turn invalidates stale speak requests.
-        _speakRequested = false;
-      }
-      setState(() {});
-    } else {
-      if (_activeConversationBusy) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('OSIA is still working in this conversation.'),
-          ),
-        );
+    if (_voiceTransition) return;
+    final stopping = _voiceRequestId != null;
+    if (!stopping &&
+        (_activeWork ||
+            _activeConversationBusy ||
+            _connState != ws.ConnectionState.connected)) {
+      _voiceFailure();
+      return;
+    }
+    final id = _voiceRequestId ?? ws.WebSocketService.newClientRequestId();
+    final target = stopping ? _voiceConversation : _activeConversationId;
+    setState(() {
+      _voiceRequestId = id;
+      _voiceConversation = target;
+      _voiceTransition = true;
+    });
+
+    try {
+      if (!stopping) {
+        await _audioService.startRecording();
         return;
       }
-      try {
-        await _audioService.startRecording();
-        setState(() {});
-      } catch (e) {
-        if (mounted) {
-          final strings = OsiaL10n.of(context);
-          final msg = _audioService.isPermissionPermanentlyDenied
-              ? strings.micPermissionDenied
-              : strings.micUnavailable;
-          final snackBar = _audioService.isPermissionPermanentlyDenied
-              ? buildMicrophonePermissionDeniedSnackBar(
-                  strings: strings,
-                  onOpenSettings: () =>
-                      unawaited(_audioService.openMicrophoneSettings()),
-                )
-              : SnackBar(content: Text(msg));
-          ScaffoldMessenger.of(context).showSnackBar(snackBar);
-        }
+      final data = await _audioService.stopRecording();
+      // The user can switch, disconnect, cancel or leave the app while the
+      // platform stops the recorder or encodes its file. Never retarget audio.
+      if (!mounted ||
+          _voiceRequestId != id ||
+          _activeConversationId != target) {
+        return;
       }
+      if (data == null ||
+          data.isEmpty ||
+          _activeWork ||
+          _activeConversationBusy ||
+          _wsService.state != ws.ConnectionState.connected) {
+        _voiceFailure();
+        return;
+      }
+      _wsService.setClientLocale(widget.languageController.code);
+      if (!_wsService.sendAudio(
+        data,
+        conversationId: target,
+        clientRequestId: id,
+        ttsEnabled: _autoTts,
+      )) {
+        _voiceFailure();
+        return;
+      }
+      _stopQueuedAudio();
+      _beginActiveTurnProjection(requestId: id, conversationId: target ?? '');
+      _pendingTurn = null;
+      _awaitingResponse = true;
+      _thinking = true;
+      _noResponse = false;
+      _chatDocumentProgress = null;
+      if (target != null && target.isNotEmpty) _wsService.markPending(target);
+      _stopRecoveryPoll();
+      _speakRequested = false;
+    } catch (error) {
+      if (mounted && _voiceRequestId == id) {
+        _voiceFailure(microphone: !stopping);
+      }
+    } finally {
+      if (stopping || !_audioService.isRecording) {
+        _voiceRequestId = null;
+        _voiceConversation = null;
+      }
+      _voiceTransition = false;
+      if (mounted) setState(() {});
     }
   }
 
   Future<void> _onAttach() async {
+    _discardRecording();
     if (_attachmentInteractionLocked ||
         _pendingAttachments.length >= attachmentMaxFiles) {
       return;
@@ -6070,6 +6254,7 @@ class _ChatScreenState extends State<ChatScreen> {
   );
 
   Future<void> _openModelSelector() async {
+    _discardRecording();
     // The sheet listens to this notifier so we can flip from spinner →
     // model list (or → error) after it's already on screen.
     final notifier = ValueNotifier<ModelSelectorState>(_modelPickerState());
@@ -6138,6 +6323,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// the live WebSocket service for server-backed actions. Route navigation
   /// must not disturb that app-level connection or Chat's live subscriptions.
   Future<void> _openSettings() async {
+    _discardRecording();
     await Navigator.of(context).push(
       slideFadeRoute(
         SettingsScreen(
@@ -6175,6 +6361,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _voiceLifecycle.dispose();
+    _voiceRequestId = null;
     widget.languageController.removeListener(_onLanguageChanged);
     _attachmentCancellation?.cancel();
     for (final deletion in _pendingConversationDeletions.values) {
@@ -6205,9 +6393,13 @@ class _ChatScreenState extends State<ChatScreen> {
     _attachmentProtocolSub?.cancel();
     _documentProgressSub?.cancel();
     _browserProgressSub?.cancel();
-    widget.connectionLifecycle.detach(_wsService);
-    _wsService.dispose();
-    _audioService.dispose();
+    if (_initialized) {
+      widget.connectionLifecycle.detach(_wsService);
+      _wsService.dispose();
+    } else {
+      _pendingHandoff?.service.dispose();
+    }
+    unawaited(_audioService.dispose());
     _textCtrl.dispose();
     _inputFocusNode.dispose();
     _scrollCtrl.dispose();
@@ -6514,7 +6706,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 enabled: !_attachmentInteractionLocked,
                 hintText: null,
                 auxiliaryControlsEnabled: !_activeWork,
-                isRecording: _audioService.isRecording,
+                isRecording:
+                    _voiceRequestId != null && _audioService.isRecording,
+                micTransition: _voiceTransition,
+                onMicCancel: _discardRecording,
                 hasText: _canSend,
                 onSend: _submitComposer,
                 stopMode: _activeWork,
@@ -6697,10 +6892,11 @@ class _ChatScreenState extends State<ChatScreen> {
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
-                            textStyle: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
+                            textStyle: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
                           ),
                         ),
                       ),
@@ -6722,9 +6918,12 @@ class _ChatScreenState extends State<ChatScreen> {
                               borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                          child: const Text(
-                            '⋯',
-                            style: TextStyle(fontSize: 22, height: 1),
+                          child: Tooltip(
+                            message: strings.conversationActions,
+                            child: const Icon(
+                              Icons.more_horiz_rounded,
+                              size: 23,
+                            ),
                           ),
                         ),
                       ),
@@ -6734,8 +6933,41 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               const SizedBox(height: 8),
               Divider(color: palette.border.withValues(alpha: 0.4), height: 1),
+              if (_historyUnavailable)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            strings.conversationListUnavailable,
+                            style: TextStyle(
+                              color: palette.textMuted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed:
+                            !_refreshingHistory &&
+                                _connState == ws.ConnectionState.connected
+                            ? _retryConversationList
+                            : null,
+                        child: Text(strings.retry),
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(
-                child: _conversations.isEmpty && _conversationFolders.isEmpty
+                child:
+                    _historyUnavailable &&
+                        _conversations.isEmpty &&
+                        _conversationFolders.isEmpty
+                    ? const SizedBox.shrink()
+                    : _conversations.isEmpty && _conversationFolders.isEmpty
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(24),
@@ -6759,10 +6991,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildConversationDrawerList(OsiaPalette palette) {
-    final locale = Localizations.localeOf(context);
+    final language = OsiaL10n.of(context).languageCode;
     if (!identical(_drawerConversationSource, _conversations) ||
         !identical(_drawerFolderSource, _conversationFolders) ||
-        _drawerLocale != locale) {
+        _drawerLanguage != language) {
       _drawerEntries = _buildConversationDrawerEntries();
       _drawerIndices = {
         for (var i = 0; i < _drawerEntries.length; i++)
@@ -6770,7 +7002,7 @@ class _ChatScreenState extends State<ChatScreen> {
       };
       _drawerConversationSource = _conversations;
       _drawerFolderSource = _conversationFolders;
-      _drawerLocale = locale;
+      _drawerLanguage = language;
     }
     final entries = _drawerEntries;
     final indexByKey = _drawerIndices;

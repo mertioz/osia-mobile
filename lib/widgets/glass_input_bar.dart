@@ -54,6 +54,8 @@ class GlassInputBar extends StatelessWidget {
   final bool stopRequested;
   final VoidCallback? onStop;
   final VoidCallback onMicTap;
+  final VoidCallback? onMicCancel;
+  final bool micTransition;
   final VoidCallback onAttach;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
@@ -91,6 +93,8 @@ class GlassInputBar extends StatelessWidget {
     this.stopRequested = false,
     this.onStop,
     required this.onMicTap,
+    this.onMicCancel,
+    this.micTransition = false,
     required this.onAttach,
     required this.modelLabel,
     required this.onModelTap,
@@ -288,11 +292,37 @@ class GlassInputBar extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  _GlassMicButton(
-                    isRecording: isRecording,
-                    enabled: enabled && auxiliaryControlsEnabled,
-                    onTap: onMicTap,
-                  ),
+                  if (isRecording && onMicCancel != null)
+                    _GlassIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: strings.cancelVoice,
+                      onTap: onMicCancel,
+                    ),
+                  if (micTransition)
+                    SizedBox.square(
+                      dimension: 40,
+                      child: Padding(
+                        padding: const EdgeInsets.all(11),
+                        child: CircularProgressIndicator(
+                          color: palette.accent,
+                          strokeWidth: 2,
+                          semanticsLabel: strings.loading,
+                        ),
+                      ),
+                    )
+                  else
+                    Tooltip(
+                      message: isRecording
+                          ? strings.sendVoice
+                          : strings.recordVoice,
+                      child: _GlassMicButton(
+                        isRecording: isRecording,
+                        enabled:
+                            isRecording ||
+                            (enabled && auxiliaryControlsEnabled),
+                        onTap: onMicTap,
+                      ),
+                    ),
                   const SizedBox(width: 6),
                   _GlassSendButton(
                     active: enabled && hasText,

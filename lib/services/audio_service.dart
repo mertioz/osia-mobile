@@ -321,10 +321,6 @@ class AudioPlaybackController {
       await tempFile.writeAsBytes(bytes);
       if (!_owns(ownership)) return;
 
-      debugPrint(
-        '[OSIA Audio] Playing MP3 → ${bytes.length} bytes from ${tempFile.path}',
-      );
-
       var playbackFile = tempFile;
       if (!_playerPrimed) {
         final volume = _player.volume;
@@ -379,7 +375,7 @@ class AudioPlaybackController {
       if (!_owns(ownership)) return;
     } catch (error, stack) {
       if (_owns(ownership)) {
-        debugPrint('[OSIA Audio] playMp3 error: $error');
+        debugPrint('[OSIA Audio] Playback failed (${error.runtimeType}).');
         Error.throwWithStackTrace(error, stack);
       }
     } finally {
@@ -405,7 +401,9 @@ class AudioPlaybackController {
     try {
       await _queue.cancel();
     } catch (error) {
-      debugPrint('[OSIA Audio] stopPlayback error: $error');
+      debugPrint(
+        '[OSIA Audio] Could not stop playback (${error.runtimeType}).',
+      );
     }
   }
 
@@ -413,8 +411,11 @@ class AudioPlaybackController {
     if (_disposed) return;
     _disposed = true;
     _invalidateActiveOwnership();
-    await _queue.dispose();
-    await _player.dispose();
+    try {
+      await _queue.dispose();
+    } finally {
+      await _player.dispose();
+    }
   }
 }
 
@@ -436,8 +437,11 @@ class AudioPlaybackController {
 /// await service.playMp3(base64Mp3Data);
 /// ```
 class AudioService {
-  final AudioRecorder _recorder;
-  final AudioPlaybackController _playback;
+  AudioRecorder? _recorder;
+  AudioPlaybackController? _playback;
+  AudioPlaybackController get _output => _playback ??= AudioPlaybackController(
+    _JustAudioPlaybackPlayer(AudioPlayer()),
+  );
   final Future<Directory> Function() _temporaryDirectory;
   final Future<String> Function(File) _consumeRecording;
   final Future<void> Function(File) _deleteRecording;
@@ -447,6 +451,9 @@ class AudioService {
   bool _isRecording = false;
   bool _disposed = false;
   Future<void>? _recordingTransition;
+  Future<void>? _cancelling;
+  Future<void>? _closing;
+  int _recordingGeneration = 0;
 
   static final RegExp _ownedRecordingName = RegExp(
     r'^osia_recording_[0-9]+\.wav$',
@@ -456,19 +463,18 @@ class AudioService {
   bool _permissionDenied = false;
 
   AudioService({
-    AudioRecorder? recorder,
+    this._recorder,
     AudioPlayer? player,
     @visibleForTesting AudioPlaybackController? playbackController,
     @visibleForTesting Future<Directory> Function()? temporaryDirectory,
     @visibleForTesting Future<String> Function(File)? consumeRecording,
     @visibleForTesting Future<void> Function(File)? deleteRecording,
     @visibleForTesting Future<bool> Function()? recordingPermission,
-  }) : _recorder = recorder ?? AudioRecorder(),
-       _playback =
+  }) : _playback =
            playbackController ??
-           AudioPlaybackController(
-             _JustAudioPlaybackPlayer(player ?? AudioPlayer()),
-           ),
+           (player == null
+               ? null
+               : AudioPlaybackController(_JustAudioPlaybackPlayer(player))),
        _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
        _consumeRecording = consumeRecording ?? _readRecording,
        _deleteRecording = deleteRecording ?? _deleteFile {
@@ -628,13 +634,20 @@ class AudioService {
   /// as base64 when [stopRecording] is called.
   Future<void> startRecording() async {
     if (_disposed) throw StateError('audio service disposed');
-    if (_isRecording || _recordingPath != null) {
+    if (_isRecording || _recordingPath != null || _cancelling != null) {
       throw StateError('recording already active');
     }
 
+    final generation = _recordingGeneration;
+    void requireCurrent() {
+      if (_disposed || generation != _recordingGeneration) {
+        throw StateError('recording cancelled');
+      }
+    }
+
     await _runRecordingTransition<void>(() async {
-      // Double-check permission
       final allowed = await _ensureRecordingPermission();
+      requireCurrent();
       if (!allowed) {
         throw Exception('Microphone permission not granted.');
       }
@@ -642,6 +655,7 @@ class AudioService {
       var recorderStartAttempted = false;
       try {
         final tempDir = await _temporaryDirectory();
+        requireCurrent();
         _recordingPath =
             '${tempDir.path}/osia_recording_${DateTime.now().microsecondsSinceEpoch}.wav';
 
@@ -652,14 +666,18 @@ class AudioService {
           bitRate: 256000,
         );
 
+        // AudioRecorder starts native work in its constructor. Keep text-only
+        // sessions and denied permission paths completely independent of it.
+        final recorder = _recorder ??= AudioRecorder();
         recorderStartAttempted = true;
-        await _recorder.start(config, path: _recordingPath!);
+        await recorder.start(config, path: _recordingPath!);
+        requireCurrent();
         _isRecording = true;
         debugPrint('[OSIA Audio] Recording started.');
       } catch (error, stack) {
         if (recorderStartAttempted) {
           try {
-            await _recorder.cancel();
+            await _recorder?.cancel();
           } catch (_) {}
         }
         _isRecording = false;
@@ -676,17 +694,20 @@ class AudioService {
   ///
   /// Returns `null` if no recording was in progress or the file is missing.
   Future<String?> stopRecording() async {
+    if (_disposed || _cancelling != null) return null;
+    final generation = _recordingGeneration;
     final activeTransition = _recordingTransition;
     if (activeTransition != null) await activeTransition;
+    if (_disposed || generation != _recordingGeneration) return null;
     if (!_isRecording) {
-      await _cleanupOwnedRecording();
       return null;
     }
 
     return _runRecordingTransition<String?>(() async {
       try {
-        final stoppedPath = await _recorder.stop();
+        final stoppedPath = await _recorder!.stop();
         _isRecording = false;
+        if (_disposed || generation != _recordingGeneration) return null;
 
         final ownedPath = _recordingPath;
         if (ownedPath == null) {
@@ -703,14 +724,12 @@ class AudioService {
           return null;
         }
 
+        if (_disposed || generation != _recordingGeneration) return null;
         final base64 = await _consumeRecording(File(ownedPath));
-        debugPrint(
-          '[OSIA Audio] Recording consumed (base64_len=${base64.length}).',
-        );
-        return base64;
+        return !_disposed && generation == _recordingGeneration ? base64 : null;
       } catch (error, stack) {
         try {
-          await _recorder.cancel();
+          await _recorder?.cancel();
         } catch (_) {}
         debugPrint('[OSIA Audio] stopRecording failed (${error.runtimeType}).');
         Error.throwWithStackTrace(error, stack);
@@ -722,13 +741,18 @@ class AudioService {
   }
 
   /// Cancel recording without returning data.
-  Future<void> cancelRecording() async {
+  Future<void> cancelRecording() =>
+      _cancelling ??= _cancelRecording().whenComplete(() => _cancelling = null);
+
+  Future<void> _cancelRecording() async {
+    _recordingGeneration++;
     final activeTransition = _recordingTransition;
     if (activeTransition != null) await activeTransition;
+    if (!_isRecording && _recordingPath == null) return;
     await _runRecordingTransition<void>(() async {
       try {
         if (_isRecording) {
-          await _recorder.cancel();
+          await _recorder?.cancel();
         }
       } catch (error) {
         debugPrint(
@@ -746,27 +770,35 @@ class AudioService {
   /// Play MP3 audio from a base64-encoded string.
   ///
   /// Successive calls are queued and play in exact arrival order.
-  Future<void> playMp3(String base64Mp3) => _playback.playMp3(base64Mp3);
+  Future<void> playMp3(String base64Mp3) => _disposed
+      ? Future<void>.error(StateError('audio service disposed'))
+      : _output.playMp3(base64Mp3);
 
   /// Stop any ongoing playback.
-  Future<void> stopPlayback() => _playback.stopPlayback();
+  Future<void> stopPlayback() =>
+      _playback?.stopPlayback() ?? Future<void>.value();
 
   /// Whether audio is currently playing.
-  bool get isPlaying => _playback.isPlaying;
+  bool get isPlaying => _playback?.isPlaying ?? false;
 
   /// Stream of playback state changes.
-  Stream<PlayerState> get playerStateStream => _playback.playerStateStream;
+  Stream<PlayerState> get playerStateStream =>
+      _disposed ? const Stream<PlayerState>.empty() : _output.playerStateStream;
 
   // ── Lifecycle ─────────────────────────────────────────────────────────
 
   /// Release all native resources.
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void> dispose() => _closing ??= _release();
+
+  Future<void> _release() async {
     _disposed = true;
-    final transition = _recordingTransition;
-    if (transition != null) await transition;
-    await cancelRecording();
-    await _playback.dispose();
-    await _recorder.dispose();
+    try {
+      await Future.wait<void>([
+        if (_playback != null) _playback!.dispose(),
+        cancelRecording().whenComplete(() async => _recorder?.dispose()),
+      ]);
+    } catch (error) {
+      debugPrint('[OSIA Audio] Native cleanup failed (${error.runtimeType}).');
+    }
   }
 }

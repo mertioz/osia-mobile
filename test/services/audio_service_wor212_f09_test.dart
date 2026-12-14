@@ -134,6 +134,74 @@ class _AudioHarness {
 }
 
 void main() {
+  test(
+    'disposal during permission request never starts the microphone',
+    () async {
+      final recorder = _FakeRecorder();
+      final permission = Completer<bool>();
+      final directory = await Directory.systemTemp.createTemp(
+        'osia_permission_',
+      );
+      final service = AudioService(
+        recorder: recorder,
+        playbackController: AudioPlaybackController(_SilentPlayer()),
+        temporaryDirectory: () async => directory,
+        recordingPermission: () => permission.future,
+      );
+      addTearDown(() async {
+        await service.dispose();
+        await directory.delete(recursive: true);
+      });
+      final start = service.startRecording();
+      final checked = expectLater(start, throwsStateError);
+      final closing = service.dispose();
+      permission.complete(true);
+      await closing;
+      await checked;
+      expect(recorder.startCalls, 0);
+      expect(recorder.disposed, isTrue);
+      expect(service.hasOwnedRecording, isFalse);
+    },
+  );
+
+  test(
+    'cancel while encoding suppresses stale audio and releases the WAV',
+    () async {
+      final entered = Completer<void>();
+      final encoding = Completer<void>();
+      final harness = await _AudioHarness.create(
+        consumeRecording: (file) async {
+          entered.complete();
+          await encoding.future;
+          return 'stale-audio';
+        },
+      );
+      addTearDown(harness.dispose);
+      await harness.service.startRecording();
+      final stopped = harness.service.stopRecording();
+      await entered.future;
+      final cancelled = harness.service.cancelRecording();
+      final duplicate = harness.service.cancelRecording();
+      encoding.complete();
+      expect(await stopped, isNull);
+      await Future.wait([cancelled, duplicate]);
+      expect(await harness.recordingFile.exists(), isFalse);
+      expect(harness.service.isRecording, isFalse);
+    },
+  );
+
+  test(
+    'text-only chat does not initialize recorder or playback plugins',
+    () async {
+      final service = AudioService();
+      expect(service.isRecording, isFalse);
+      expect(service.isPlaying, isFalse);
+      await service.stopPlayback();
+      await service.dispose();
+      await service.dispose();
+    },
+  );
+
   test('success keeps the WAV until its final consumer completes', () async {
     final consumerEntered = Completer<void>();
     final releaseConsumer = Completer<void>();

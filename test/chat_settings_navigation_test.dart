@@ -10,6 +10,7 @@ import 'package:osia_mobile/chat_status.dart';
 import 'package:osia_mobile/screens/chat_screen.dart';
 import 'package:osia_mobile/screens/settings_screen.dart';
 import 'package:osia_mobile/services/background_connection_service.dart';
+import 'package:osia_mobile/services/audio_service.dart';
 import 'package:osia_mobile/services/connection_lifecycle_service.dart';
 import 'package:osia_mobile/services/execution_trace.dart';
 import 'package:osia_mobile/services/storage_service.dart';
@@ -128,6 +129,22 @@ class _StableWebSocketService extends ws.WebSocketService {
   final List<String> deleteRequests = <String>[];
   final List<String> deleteOperationIds = <String>[];
   final List<(int, String)> bulkDeleteRequests = <(int, String)>[];
+  List<String>? lastBulkSelection;
+  bool rejectDeleteSend = false;
+  final List<(String?, String?, bool)> voiceRequests = [];
+  bool rejectVoice = false;
+
+  @override
+  bool sendAudio(
+    String base64Data, {
+    String? conversationId,
+    String? clientRequestId,
+    bool ttsEnabled = true,
+  }) {
+    voiceRequests.add((conversationId, clientRequestId, ttsEnabled));
+    return !rejectVoice;
+  }
+
   final List<String> chatStatusRequests = <String>[];
   final folderToggles = <(String, bool)>[];
   @override
@@ -259,6 +276,7 @@ class _StableWebSocketService extends ws.WebSocketService {
   @override
   String sendDeleteConversation(String id, {String? operationId}) {
     deleteRequests.add(id);
+    if (rejectDeleteSend) return '';
     final operation = operationId ?? 'fake-delete';
     deleteOperationIds.add(operation);
     return operation;
@@ -267,10 +285,13 @@ class _StableWebSocketService extends ws.WebSocketService {
   @override
   String sendBulkDeleteUngroupedConversations({
     required int expectedCount,
+    List<String>? expectedIds,
     String? operationId,
   }) {
     final operation = operationId ?? 'fake-bulk-delete';
+    lastBulkSelection = expectedIds;
     bulkDeleteRequests.add((expectedCount, operation));
+    if (rejectDeleteSend) return '';
     return operation;
   }
 }
@@ -366,11 +387,54 @@ Future<void> _mockSlashCatalog(WidgetTester tester) async {
   });
 }
 
+class _VoiceFixture extends AudioService {
+  bool recording = false;
+  int starts = 0;
+  int stops = 0;
+  int cancellations = 0;
+  Completer<String?>? encoding;
+  bool failStop = false;
+
+  @override
+  bool get isRecording => recording;
+
+  @override
+  Future<void> startRecording() async {
+    starts++;
+    recording = true;
+  }
+
+  @override
+  Future<String?> stopRecording() async {
+    stops++;
+    recording = false;
+    if (failStop) throw StateError('mock recorder unavailable');
+    final pending = encoding;
+    if (pending != null) return pending.future;
+    return 'YXVkaW8=';
+  }
+
+  @override
+  Future<void> cancelRecording() async {
+    cancellations++;
+    recording = false;
+  }
+}
+
+class _SlowStorage extends StorageService {
+  final read = Completer<String?>();
+
+  @override
+  Future<String?> getTailscaleIp() => read.future;
+}
+
 Future<_Harness> _pumpChat(
   WidgetTester tester, {
   bool reducedMotion = false,
+  AudioService? audio,
+  StorageService? initialStorage,
 }) async {
-  final storage = StorageService();
+  final storage = initialStorage ?? StorageService();
   final service = _StableWebSocketService();
   final backgroundPlatform = _NoopBackgroundPlatform();
   final background = BackgroundConnectionService(
@@ -385,6 +449,7 @@ Future<_Harness> _pumpChat(
 
   final chat = ChatScreen(
     storage: storage,
+    audioService: audio,
     themeController: theme,
     languageController: language,
     connectionLifecycle: lifecycle,
@@ -406,8 +471,10 @@ Future<_Harness> _pumpChat(
   await tester.pumpWidget(
     OsiaTheme(
       palette: osiaPaletteViolet,
-      child: OsiaL10n(
-        strings: osiaStringsEn,
+      child: AnimatedBuilder(
+        animation: language,
+        builder: (_, child) =>
+            OsiaL10n(strings: language.strings, child: child!),
         child: MaterialApp(
           theme: buildOsiaTheme(),
           builder: (context, child) =>
@@ -590,6 +657,108 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     await _disposeChatHarness(tester, harness);
   });
+
+  testWidgets(
+    'closing Chat during storage initialization releases the handoff once',
+    (tester) async {
+      final pending = _SlowStorage();
+      final harness = await _pumpChat(tester, initialStorage: pending);
+      await tester.pumpWidget(const SizedBox());
+      pending.read.complete('127.0.0.1');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      expect(harness.lifecycle.currentService, isNull);
+      expect(harness.service.disposeCalls, 1);
+      expect(harness.service.connectCalls, 0);
+      harness.theme.dispose();
+      harness.language.dispose();
+    },
+  );
+
+  testWidgets(
+    'the composer can cancel a voice note without sending or losing text',
+    (tester) async {
+      final audio = _VoiceFixture();
+      final harness = await _pumpChat(
+        tester,
+        audio: audio,
+        reducedMotion: true,
+      );
+      await tester.enterText(find.byType(TextField), 'Draft text');
+      await tester.tap(find.byIcon(Icons.mic_none_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(audio.isRecording, isTrue);
+      await tester.tap(find.byIcon(Icons.close_rounded).last);
+      await tester.pumpAndSettle();
+      expect(audio.cancellations, 1);
+      expect(audio.isRecording, isFalse);
+      expect(harness.service.voiceRequests, isEmpty);
+      expect(find.text('Draft text'), findsOneWidget);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
+
+  testWidgets(
+    'a switch while encoding cannot send a voice note to the new chat',
+    (tester) async {
+      final audio = _VoiceFixture()..encoding = Completer<String?>();
+      final harness = await _pumpChat(
+        tester,
+        audio: audio,
+        reducedMotion: true,
+      );
+      await tester.tap(find.byIcon(Icons.mic_none_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.tap(find.byIcon(Icons.stop_rounded));
+      await tester.pump();
+      expect(audio.stops, 1);
+      harness.service.handleIncomingFrameForTest({'type': 'new_chat'});
+      await tester.pump();
+      audio.encoding!.complete('YXVkaW8=');
+      await tester.pumpAndSettle();
+      expect(harness.service.voiceRequests, isEmpty);
+      expect(audio.cancellations, 1);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
+
+  testWidgets(
+    'recorder failure stays local and a new voice turn has the displayed target',
+    (tester) async {
+      final audio = _VoiceFixture()..failStop = true;
+      final harness = await _pumpChat(
+        tester,
+        audio: audio,
+        reducedMotion: true,
+      );
+      Future<void> clip() async {
+        await tester.tap(find.byIcon(Icons.mic_none_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 180));
+        await tester.tap(find.byIcon(Icons.stop_rounded));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+
+      await clip();
+      expect(harness.service.voiceRequests, isEmpty);
+      expect(find.text(osiaStringsEn.voiceNotSent), findsOneWidget);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(ChatScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      audio.failStop = false;
+      await clip();
+      final sent = harness.service.voiceRequests.single;
+      expect(sent.$1, 'conv-nav');
+      expect(sent.$2, startsWith('mobile-'));
+      expect(sent.$3, isFalse);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
 
   testWidgets(
     'read-only slash information works during an active turn without sending text',
@@ -1091,6 +1260,99 @@ void main() {
     await _disposeChatHarness(tester, harness);
   });
 
+  testWidgets(
+    'an unavailable list never clears the active conversation or its draft',
+    (tester) async {
+      final harness = await _pumpChat(tester);
+      await tester.enterText(find.byType(TextField), 'Draft to keep');
+      _emitConversationList(harness.service, [
+        ('conv-nav', 'Navigation test'),
+      ], revision: 5);
+      await tester.pump();
+      await _openDrawer(tester);
+      for (final damaged in [
+        {'snapshot_error': 'project_index_unavailable'},
+        {'snapshot_error': 'history_incomplete', 'items': []},
+        {
+          'items': [null, 17],
+        },
+        {
+          'items': [
+            {'id': ''},
+          ],
+        },
+      ]) {
+        harness.service.handleIncomingFrameForTest({
+          'type': 'conversations',
+          'snapshot_revision': 6,
+          ...damaged,
+        });
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('conv_conv-nav')), findsOneWidget);
+        expect(
+          find.text(osiaStringsEn.conversationListUnavailable),
+          findsOneWidget,
+        );
+        expect(find.text(osiaStringsEn.noConversationsYet), findsNothing);
+      }
+      _emitConversationList(harness.service, [
+        ('conv-nav', 'Recovered'),
+      ], revision: 6);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(osiaStringsEn.conversationListUnavailable),
+        findsNothing,
+      );
+      expect(find.text('Recovered'), findsWidgets);
+      tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();
+      await tester.pumpAndSettle();
+      expect(find.text('Draft to keep'), findsOneWidget);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
+
+  testWidgets(
+    'a language change refreshes cached drawer sections without a new PC list',
+    (tester) async {
+      final harness = await _pumpChat(tester);
+      _emitConversationList(
+        harness.service,
+        [('conv-nav', 'Navigation test')],
+        folders: [
+          {'id': 'folder-a', 'name': 'Project A', 'order': 0},
+        ],
+      );
+      await tester.pump();
+      await _openDrawer(tester);
+      expect(find.text(osiaStringsEn.projectsSection), findsOneWidget);
+      harness.language.setLanguageByCode('fr');
+      await tester.pumpAndSettle();
+      final fr = osiaStringsForCode('fr');
+      expect(find.text(fr.projectsSection), findsOneWidget);
+      expect(find.text(fr.outsideFolders), findsOneWidget);
+      expect(find.text('Project A'), findsOneWidget);
+      await _disposeChatHarness(tester, harness);
+    },
+  );
+
+  testWidgets(
+    'failed delete dispatch restores the row without waiting for a timeout',
+    (tester) async {
+      final harness = await _pumpChat(tester);
+      harness.service.rejectDeleteSend = true;
+      await _openDrawer(tester);
+      await _confirmSingleDelete(tester, 'conv-nav');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('conv_conv-nav')), findsOneWidget);
+      expect(find.text(osiaStringsEn.conversationDeleteFailed), findsOneWidget);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(ChatScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await _disposeChatHarness(tester, harness);
+    },
+  );
+
   testWidgets('Desktop-origin single delete updates the Mobile projection', (
     tester,
   ) async {
@@ -1212,6 +1474,17 @@ void main() {
 
     // A later canonical catalogue proves that the row still exists, so the
     // request is reported as failed instead of being masked as success.
+    harness.service.handleIncomingFrameForTest({
+      'type': 'conversations',
+      'snapshot_revision': 2,
+      'snapshot_error': 'history_incomplete',
+      'items': [],
+    });
+    await tester.pumpAndSettle();
+    expect(
+      find.text(osiaStringsEn.conversationListUnavailable),
+      findsOneWidget,
+    );
     _emitConversationList(harness.service, <(String, String)>[
       ("conv-nav", "Navigation test"),
     ], revision: 2);
@@ -1283,7 +1556,7 @@ void main() {
     );
     await tester.pump();
     await _openDrawer(tester);
-    await tester.tap(find.text('⋯'));
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete conversations outside projects').first);
     await tester.pumpAndSettle();
@@ -1296,6 +1569,10 @@ void main() {
     expect(find.byKey(const ValueKey('conv_conv-second')), findsNothing);
     expect(find.byKey(const ValueKey('conv_conv-project')), findsOneWidget);
     expect(harness.service.bulkDeleteRequests.single.$1, 2);
+    expect(
+      harness.service.lastBulkSelection,
+      unorderedEquals(['conv-nav', 'conv-second']),
+    );
 
     final operationId = harness.service.bulkDeleteRequests.single.$2;
     harness.service.handleIncomingFrameForTest(<String, dynamic>{

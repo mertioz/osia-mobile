@@ -1038,10 +1038,14 @@ class OsiaStrings {
         'zh': '没有匹配的记忆',
       },
       'conflict': {
-        'en': 'This memory changed on the PC. Check the latest version before trying again.',
-        'fr': 'La mémoire a changé sur le PC. Vérifiez la dernière version avant de réessayer.',
-        'de': 'Der Speicher wurde auf dem PC geändert. Prüfe vor dem nächsten Versuch den aktuellen Stand.',
-        'es': 'La memoria ha cambiado en el PC. Revisa la versión actual antes de volver a intentarlo.',
+        'en':
+            'This memory changed on the PC. Check the latest version before trying again.',
+        'fr':
+            'La mémoire a changé sur le PC. Vérifiez la dernière version avant de réessayer.',
+        'de':
+            'Der Speicher wurde auf dem PC geändert. Prüfe vor dem nächsten Versuch den aktuellen Stand.',
+        'es':
+            'La memoria ha cambiado en el PC. Revisa la versión actual antes de volver a intentarlo.',
         'ja': 'PC 側でメモリが変更されました。最新の内容を確認してからやり直してください。',
         'zh': '电脑上的记忆已更改。请先检查最新内容，再重试。',
       },
@@ -1055,16 +1059,19 @@ class OsiaStrings {
       },
       'secret': {
         'en': 'Remove passwords, tokens and API keys before saving.',
-        'fr': 'Retirez les mots de passe, jetons et clés API avant d’enregistrer.',
+        'fr':
+            'Retirez les mots de passe, jetons et clés API avant d’enregistrer.',
         'de': 'Entferne vor dem Speichern Passwörter, Token und API-Schlüssel.',
-        'es': 'Quita las contraseñas, los tokens y las claves de API antes de guardar.',
+        'es':
+            'Quita las contraseñas, los tokens y las claves de API antes de guardar.',
         'ja': 'パスワード、トークン、API キーを削除してから保存してください。',
         'zh': '请先移除密码、令牌和 API 密钥再保存。',
       },
       'load_failed': {
         'en': 'Couldn’t load the memories. Refresh to try again.',
         'fr': 'Chargement impossible. Actualisez pour réessayer.',
-        'de': 'Erinnerungen konnten nicht geladen werden. Aktualisiere die Liste.',
+        'de':
+            'Erinnerungen konnten nicht geladen werden. Aktualisiere die Liste.',
         'es': 'No se pudieron cargar los recuerdos. Actualiza la lista.',
         'ja': 'メモリを読み込めません。更新してください。',
         'zh': '无法加载记忆，请刷新重试。',
@@ -1078,10 +1085,14 @@ class OsiaStrings {
         'zh': '每行输入一个步骤。',
       },
       'unconfirmed': {
-        'en': 'The PC hasn’t confirmed this change. Check the latest list before trying again.',
-        'fr': 'Le PC n’a pas confirmé la modification. Vérifiez la liste avant de réessayer.',
-        'de': 'Der PC hat die Änderung nicht bestätigt. Prüfe die Liste vor dem nächsten Versuch.',
-        'es': 'El PC no ha confirmado el cambio. Revisa la lista antes de volver a intentarlo.',
+        'en':
+            'The PC hasn’t confirmed this change. Check the latest list before trying again.',
+        'fr':
+            'Le PC n’a pas confirmé la modification. Vérifiez la liste avant de réessayer.',
+        'de':
+            'Der PC hat die Änderung nicht bestätigt. Prüfe die Liste vor dem nächsten Versuch.',
+        'es':
+            'El PC no ha confirmado el cambio. Revisa la lista antes de volver a intentarlo.',
         'ja': 'PC から変更の確認が届いていません。一覧を確認してからやり直してください。',
         'zh': '电脑尚未确认更改。请先查看最新列表，再重试。',
       },
@@ -1295,6 +1306,80 @@ class OsiaStrings {
     'es' => 'Eliminar conversaciones fuera de proyectos',
     _ => 'Delete conversations outside projects',
   };
+
+  String get conversationListUnavailable => _localizedText(const {
+    'en':
+        'The PC couldn’t load the full conversation list. Check the local files and try again.',
+    'fr':
+        'Le PC n’a pas pu lire toutes les conversations. Vérifiez les fichiers locaux et réessayez.',
+    'de':
+        'Der PC konnte die Liste nicht vollständig laden. Prüfe die lokalen Dateien und versuche es erneut.',
+    'es':
+        'El PC no pudo cargar todas las conversaciones. Revisa los archivos locales e inténtalo de nuevo.',
+    'zh': '电脑未能读取全部对话。请检查本地文件后重试。',
+    'ja': 'PC で一部の会話を読み込めません。ローカルファイルを確認して再試行してください。',
+  });
+
+  String get projectChangeFailed => _localizedText(const {
+    'en': 'The PC couldn’t apply the change. Check the project and try again.',
+    'fr':
+        'Le PC n’a pas pu appliquer la modification. Vérifiez le projet et réessayez.',
+    'de':
+        'Der PC konnte die Änderung nicht übernehmen. Prüfe das Projekt und versuche es erneut.',
+    'es':
+        'El PC no pudo aplicar el cambio. Revisa el proyecto e inténtalo de nuevo.',
+    'zh': '电脑未能应用更改。请检查项目并重试。',
+    'ja': 'PC で変更を適用できません。プロジェクトを確認して再試行してください。',
+  });
+
+  String get conversationActions => _localizedText(const {
+    'en': 'Conversation actions',
+    'fr': 'Actions sur les conversations',
+    'de': 'Aktionen für Unterhaltungen',
+    'es': 'Acciones de conversaciones',
+    'ja': '会話の操作',
+    'zh': '对话操作',
+  });
+
+  String get recordVoice => _localizedText(const {
+    'en': 'Record a voice message',
+    'fr': 'Enregistrer un message vocal',
+    'de': 'Sprachnachricht aufnehmen',
+    'es': 'Grabar un mensaje de voz',
+    'ja': '音声メッセージを録音',
+    'zh': '录制语音消息',
+  });
+
+  String get sendVoice => _localizedText(const {
+    'en': 'Stop and send',
+    'fr': 'Arrêter et envoyer',
+    'de': 'Stoppen und senden',
+    'es': 'Detener y enviar',
+    'ja': '停止して送信',
+    'zh': '停止并发送',
+  });
+
+  String get cancelVoice => _localizedText(const {
+    'en': 'Discard recording',
+    'fr': 'Annuler l’enregistrement',
+    'de': 'Aufnahme verwerfen',
+    'es': 'Descartar grabación',
+    'ja': '録音を破棄',
+    'zh': '放弃录音',
+  });
+
+  String get voiceNotSent => _localizedText(const {
+    'en':
+        'Voice message not sent. Check the conversation and the PC connection.',
+    'fr':
+        'Message vocal non envoyé. Vérifiez la conversation et la connexion au PC.',
+    'de':
+        'Sprachnachricht nicht gesendet. Prüfe die Unterhaltung und die Verbindung zum PC.',
+    'es':
+        'Mensaje de voz no enviado. Revisa la conversación y la conexión al PC.',
+    'ja': '音声を送信できませんでした。会話と PC の接続を確認してください。',
+    'zh': '语音消息未发送。请检查对话和电脑连接。',
+  });
 
   String get conversationDeleteFailed => switch (languageCode) {
     'fr' => 'La conversation n’a pas pu être supprimée. Réessayez.',
