@@ -14,8 +14,10 @@ import 'screens/legal_screen.dart';
 import 'services/audio_service.dart';
 import 'services/background_connection_service.dart';
 import 'services/connection_lifecycle_service.dart';
+import 'services/direct_update.dart';
 import 'services/storage_service.dart';
 import 'theme.dart';
+import 'widgets/direct_update_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -51,6 +53,8 @@ class OsiaApp extends StatefulWidget {
 }
 
 class _OsiaAppState extends State<OsiaApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  AppLifecycleListener? _updates;
   final StorageService _storage = StorageService();
   final ThemeController _themeController = ThemeController();
   final LanguageController _languageController = LanguageController();
@@ -74,11 +78,27 @@ class _OsiaAppState extends State<OsiaApp> {
       backgroundConnectionService: _backgroundConnection,
     );
     WidgetsBinding.instance.addObserver(_connectionLifecycle);
+    if (directApkUpdates) {
+      _updates = AppLifecycleListener(onResume: _checkUpdates);
+    }
     _bootstrap();
+  }
+
+  void _checkUpdates() {
+    if (!mounted ||
+        _loading ||
+        _showAutomaticGuide ||
+        _legalDecision.requiresTermsAcceptance ||
+        _legalDecision.showsPrivacyUpdate) {
+      return;
+    }
+    final overlay = _navigatorKey.currentState?.overlay;
+    if (overlay != null) checkDirectUpdate(overlay.context, automatic: true);
   }
 
   @override
   void dispose() {
+    _updates?.dispose();
     WidgetsBinding.instance.removeObserver(_connectionLifecycle);
     super.dispose();
   }
@@ -169,6 +189,7 @@ class _OsiaAppState extends State<OsiaApp> {
           child: OsiaL10n(
             strings: strings,
             child: MaterialApp(
+              navigatorKey: directApkUpdates ? _navigatorKey : null,
               title: 'OSIA Mobile',
               debugShowCheckedModeBanner: false,
               theme: buildOsiaTheme(palette),
@@ -271,6 +292,9 @@ class _OsiaAppState extends State<OsiaApp> {
           setState(() => _showAutomaticGuide = false);
         },
       );
+    }
+    if (directApkUpdates) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdates());
     }
     if (_configured == true) {
       return _buildChatScreen();

@@ -10,10 +10,12 @@ import '../legal_manifest.dart';
 import '../motion.dart';
 import '../nav.dart';
 import '../services/background_connection_service.dart';
+import '../services/direct_update.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/websocket_service.dart' as ws;
 import '../theme.dart';
+import '../widgets/direct_update_dialog.dart';
 import 'legal_screen.dart';
 import 'onboarding_screen.dart';
 import 'memory_screen.dart';
@@ -609,6 +611,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   onPressed: _openSupport,
                 ),
+              if (directApkUpdates) const Center(child: DirectUpdateButton()),
               const SizedBox(height: 20),
               Center(
                 child: Text(

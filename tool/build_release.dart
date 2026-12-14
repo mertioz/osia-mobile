@@ -182,6 +182,8 @@ Future<void> main(List<String> arguments) async {
     'build',
     target,
     '--release',
+    if (platform == 'android' && !androidAppBundle)
+      '--dart-define=osia_direct_apk=true',
     '--dart-define=osia_build_type=production',
     '--dart-define=lan_direct_v1=true',
     '--dart-define=webrtc_direct_v1=true',

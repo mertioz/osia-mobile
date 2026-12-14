@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -67,10 +68,28 @@ val productionSigningConfigurationError = when {
     else -> null
 }
 
+// Flutter forwards the same compile-time flag to Gradle as a base64 entry.
+// The store build excludes the installer, its FileProvider and the permission.
+val directApk = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(',').contains(Base64.getEncoder().encodeToString("osia_direct_apk=true".toByteArray()))
+if (directApk && gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }) {
+    throw GradleException("The direct APK updater cannot be included in an App Bundle.")
+}
+
 android {
     namespace = "space.osia.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    sourceSets.getByName("main") {
+        java.srcDir(if (directApk) "src/direct/java" else "src/store/java")
+    }
+    if (directApk) {
+        sourceSets.getByName("release") {
+            manifest.srcFile("src/direct/AndroidManifest.xml")
+            res.srcDir("src/direct/res")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
