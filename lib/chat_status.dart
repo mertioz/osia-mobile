@@ -12,6 +12,14 @@ class ChatStatusSnapshot {
   final double? costUsd;
   final List<ChatStatusModelUsage> models;
   final bool visibleTextEstimate;
+  final bool measured;
+  final int? reportedRequests;
+  final int? unreportedRequests;
+  final int? reportedInput;
+  final int? uncachedInput;
+  final int? cacheReads;
+  final int? cacheWrites;
+  final int? reportedOutput;
 
   const ChatStatusSnapshot._({
     required this.connection,
@@ -25,6 +33,14 @@ class ChatStatusSnapshot {
     this.costUsd,
     this.models = const [],
     this.visibleTextEstimate = false,
+    this.measured = false,
+    this.reportedRequests,
+    this.unreportedRequests,
+    this.reportedInput,
+    this.uncachedInput,
+    this.cacheReads,
+    this.cacheWrites,
+    this.reportedOutput,
   });
 
   factory ChatStatusSnapshot.fromJson(Map<String, dynamic> value) {
@@ -41,6 +57,11 @@ class ChatStatusSnapshot {
     final context = _map(value['context']);
     final quota = _map(value['quota']);
     final usage = _map(value['usage']);
+    final observed =
+        connection == 'api' &&
+            (usage['basis'] == 'provider_usage' || usage['basis'] == 'mixed')
+        ? _map(usage['observed'])
+        : const <String, dynamic>{};
     final windows = <(String, double)>[];
     if (connection == 'account' && quota['state'] == 'available') {
       for (final raw in _list(quota['windows'])) {
@@ -78,12 +99,24 @@ class ChatStatusSnapshot {
             ]),
       visibleTextEstimate:
           connection == 'api' && usage['basis'] == 'visible_conversation',
+      measured:
+          usage['basis'] == 'provider_usage' &&
+          _integer(observed['reported_requests']) != null,
+      reportedRequests: _integer(observed['reported_requests']),
+      unreportedRequests: _integer(observed['unreported_requests']),
+      reportedInput: _integer(observed['input_tokens']),
+      uncachedInput: _integer(observed['uncached_tokens']),
+      cacheReads: _integer(observed['cached_tokens']),
+      cacheWrites: _integer(observed['cache_write_tokens']),
+      reportedOutput: _integer(observed['output_tokens']),
     );
   }
 
   /// Only the requested model/context/quota or estimated usage/cost are shown.
   List<(String, String)> rows({required bool french}) {
     final unavailable = french ? 'Indisponible' : 'Unavailable';
+    String count(int? value) => value == null ? unavailable : _tokens(value);
+    final approx = measured ? '' : '≈ ';
     final context = contextUsed == null || contextMaximum == null
         ? unavailable
         : '${contextEstimated ? '≈ ' : ''}${_tokens(contextUsed!)} / ${_tokens(contextMaximum!)} tokens';
@@ -106,30 +139,71 @@ class ChatStatusSnapshot {
             ),
       ] else ...[
         (
-          french ? 'Tokens utilisés (estimation)' : 'Tokens used (estimate)',
-          totalTokens == null ? unavailable : '≈ ${_tokens(totalTokens!)}',
+          measured
+              ? (french ? 'Jetons mesurés' : 'Reported tokens')
+              : (french
+                    ? 'Tokens utilisés (estimation)'
+                    : 'Tokens used (estimate)'),
+          totalTokens == null ? unavailable : '$approx${_tokens(totalTokens!)}',
         ),
         (
           french ? 'Coût (estimation)' : 'Cost (estimate)',
           costUsd == null ? unavailable : '≈ ${_money(costUsd!)} USD',
         ),
+        if (reportedRequests != null) ...[
+          (
+            french ? 'Appels mesurés' : 'Metered requests',
+            count(reportedRequests),
+          ),
+          (french ? 'Entrée' : 'Input', count(reportedInput)),
+          (
+            french ? 'Dont entrée hors cache' : 'Of which uncached input',
+            count(uncachedInput),
+          ),
+          (
+            french ? 'Dont lectures du cache' : 'Of which cache reads',
+            count(cacheReads),
+          ),
+          (
+            french ? 'Dont écritures du cache' : 'Of which cache writes',
+            count(cacheWrites),
+          ),
+          (french ? 'Sortie' : 'Output', count(reportedOutput)),
+          if ((unreportedRequests ?? 0) > 0)
+            (
+              french ? 'Appels sans compteur' : 'Requests without usage',
+              count(unreportedRequests),
+            ),
+        ],
         for (final item in models)
           (
             item.label.isEmpty ? (french ? 'Modèle' : 'Model') : item.label,
-            '${item.totalTokens == null ? unavailable : '≈ ${_tokens(item.totalTokens!)} tokens'} · '
+            '${item.totalTokens == null ? unavailable : '$approx${_tokens(item.totalTokens!)} tokens'} · '
                 '${item.costUsd == null ? (french ? 'tarif indisponible' : 'pricing unavailable') : '≈ ${_money(item.costUsd!)} USD'}',
           ),
       ],
     ];
   }
 
-  String? estimateNotice({required bool french}) => !visibleTextEstimate
-      ? null
-      : french
-      ? 'Estimation basée sur le texte visible. L’activité non enregistrée '
-            '(outils et raisonnement) n’est pas incluse.'
-      : 'Estimate based on visible text. Unrecorded activity '
-            '(tools and reasoning) is not included.';
+  String? estimateNotice({required bool french}) {
+    if (reportedRequests != null) {
+      final scope = measured
+          ? ''
+          : french
+          ? 'Les autres tours sont estimés à partir du texte visible. '
+          : 'Other turns are estimated from visible text. ';
+      return scope +
+          (french
+              ? 'Détail des réponses mesurées uniquement. Coût au tarif public, hors frais annexes.'
+              : 'Breakdown covers reported responses only. List price excludes extra fees.');
+    }
+    if (!visibleTextEstimate) return null;
+    return french
+        ? 'Estimation basée sur le texte visible. L’activité non enregistrée '
+              '(outils et raisonnement) n’est pas incluse.'
+        : 'Estimate based on visible text. Unrecorded activity '
+              '(tools and reasoning) is not included.';
+  }
 }
 
 class ChatStatusModelUsage {

@@ -80,6 +80,41 @@ void main() {
     expect(snapshot.estimateNotice(french: true), contains('texte visible'));
   });
 
+  test('reported Responses usage and mixed coverage come from the PC', () {
+    final api = status(connection: 'api');
+    final usage = api['usage'] as Map;
+    usage['basis'] = 'provider_usage';
+    usage['observed'] = <String, dynamic>{
+      'reported_requests': 3,
+      'unreported_requests': 1,
+      'input_tokens': 1000,
+      'uncached_tokens': 25,
+      'cached_tokens': 700,
+      'cache_write_tokens': 275,
+      'output_tokens': 200,
+    };
+    final snapshot = ChatStatusSnapshot.fromJson(api);
+    final rows = snapshot.rows(french: true);
+    expect(rows, contains(('Jetons mesurés', '1\u202f200')));
+    expect(rows, contains(('Appels mesurés', '3')));
+    expect(rows, contains(('Dont entrée hors cache', '25')));
+    expect(rows, contains(('Dont lectures du cache', '700')));
+    expect(rows, contains(('Dont écritures du cache', '275')));
+    expect(rows, contains(('Appels sans compteur', '1')));
+    expect(snapshot.estimateNotice(french: true), contains('tarif public'));
+    usage['basis'] = 'mixed';
+    (usage['observed'] as Map)['cache_write_tokens'] = null;
+    final mixed = ChatStatusSnapshot.fromJson(api);
+    expect(
+      mixed.rows(french: false),
+      contains(('Of which cache writes', 'Unavailable')),
+    );
+    expect(mixed.rows(french: false)[2].$2, startsWith('≈ '));
+    expect(mixed.estimateNotice(french: false), contains('Other turns'));
+    api['connection'] = 'account';
+    expect(ChatStatusSnapshot.fromJson(api).reportedRequests, isNull);
+  });
+
   test('unknown context/quota/pricing is not fabricated as zero', () {
     final account = status()
       ..['context'] = null
