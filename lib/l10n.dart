@@ -127,6 +127,8 @@ class OsiaStrings {
   final String reasoningMedium;
   final String reasoningHigh;
   final String reasoningXhigh;
+  final String reasoningPersistent;
+  final String reasoningPersistentHint;
   final String reasoningNotSupported;
   final String reasoningUseDefault;
 
@@ -547,6 +549,8 @@ class OsiaStrings {
     required this.reasoningMedium,
     required this.reasoningHigh,
     required this.reasoningXhigh,
+    required this.reasoningPersistent,
+    required this.reasoningPersistentHint,
     required this.reasoningNotSupported,
     required this.reasoningUseDefault,
     required this.settingsTitle,
@@ -2932,6 +2936,8 @@ const OsiaStrings osiaStringsEn = OsiaStrings(
   reasoningMedium: 'Medium',
   reasoningHigh: 'High',
   reasoningXhigh: 'Xhigh',
+  reasoningPersistent: '∞ Persistent',
+  reasoningPersistentHint: 'Long tasks may use many more tokens.',
   reasoningNotSupported: 'Not supported',
   reasoningUseDefault: 'Use default',
   settingsTitle: 'Settings',
@@ -3356,6 +3362,9 @@ const OsiaStrings osiaStringsFr = OsiaStrings(
   reasoningMedium: 'Moyen',
   reasoningHigh: 'Élevé',
   reasoningXhigh: 'Très élevé',
+  reasoningPersistent: '∞ Persistant',
+  reasoningPersistentHint:
+      'Les tâches longues peuvent consommer beaucoup plus de jetons.',
   reasoningNotSupported: 'Non pris en charge',
   reasoningUseDefault: 'Utiliser le défaut',
   settingsTitle: 'Paramètres',
@@ -3775,6 +3784,8 @@ const OsiaStrings osiaStringsZh = OsiaStrings(
   reasoningMedium: '中',
   reasoningHigh: '高',
   reasoningXhigh: '超高',
+  reasoningPersistent: '∞ 持续模式',
+  reasoningPersistentHint: '长时间任务可能会消耗更多令牌。',
   reasoningNotSupported: '不支持',
   reasoningUseDefault: '使用默认值',
   settingsTitle: '设置',
@@ -4167,6 +4178,8 @@ const OsiaStrings osiaStringsJa = OsiaStrings(
   reasoningMedium: '中',
   reasoningHigh: '高',
   reasoningXhigh: '最高',
+  reasoningPersistent: '∞ 継続モード',
+  reasoningPersistentHint: '長時間のタスクではトークン消費が大幅に増える場合があります。',
   reasoningNotSupported: '未対応',
   reasoningUseDefault: 'デフォルトを使用',
   settingsTitle: '設定',
@@ -4581,6 +4594,9 @@ const OsiaStrings osiaStringsDe = OsiaStrings(
   reasoningMedium: 'Mittel',
   reasoningHigh: 'Hoch',
   reasoningXhigh: 'Extra hoch',
+  reasoningPersistent: '∞ Ausdauernd',
+  reasoningPersistentHint:
+      'Lange Aufgaben können deutlich mehr Tokens verbrauchen.',
   reasoningNotSupported: 'Nicht unterstützt',
   reasoningUseDefault: 'Standard verwenden',
   settingsTitle: 'Einstellungen',
@@ -5015,6 +5031,9 @@ const OsiaStrings osiaStringsEs = OsiaStrings(
   reasoningMedium: 'Medio',
   reasoningHigh: 'Alto',
   reasoningXhigh: 'Muy alto',
+  reasoningPersistent: '∞ Persistente',
+  reasoningPersistentHint:
+      'Las tareas largas pueden consumir muchos más tokens.',
   reasoningNotSupported: 'No compatible',
   reasoningUseDefault: 'Usar predeterminado',
   settingsTitle: 'Ajustes',

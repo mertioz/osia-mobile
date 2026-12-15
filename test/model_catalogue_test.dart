@@ -30,6 +30,94 @@ class _InitialSyncService extends ws.WebSocketService {
 }
 
 void main() {
+  for (final provider in ['chatgpt_account', 'openai']) {
+    testWidgets('Astra Persistent is reachable on a short screen ($provider)', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(360, 390));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final strings = osiaStringsForCode('fr');
+      const id = 'gpt-6.3-astra';
+      final model = ws.OsiaModel.fromJson({
+        'providerId': provider,
+        'id': id,
+        'displayName': 'GPT-6.3 Astra',
+        'reasoning': {
+          'options': [
+            for (final level in [
+              'auto',
+              'low',
+              'medium',
+              'high',
+              'xhigh',
+              'max',
+              if (provider == 'chatgpt_account') 'ultra',
+              'persistent',
+            ])
+              {'id': level, 'label': level},
+          ],
+          'selected': 'max',
+        },
+      });
+      final state = ValueNotifier(
+        ModelSelectorState(models: [model], isLoading: false),
+      );
+      addTearDown(state.dispose);
+      var config = const ws.OsiaReasoningConfig();
+      await tester.pumpWidget(
+        OsiaTheme(
+          palette: osiaPaletteViolet,
+          child: OsiaL10n(
+            strings: strings,
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () => showModelSelector(
+                      context: context,
+                      stateListenable: state,
+                      currentModel: id,
+                      currentProvider: provider,
+                      hierarchyActive: false,
+                      onReasoningChanged: (selected, option) {
+                        config = config.withModelOverride(
+                          ws.OsiaReasoningConfig.modelKey(
+                            selected.provider,
+                            selected.id,
+                          ),
+                          option,
+                        );
+                      },
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('provider:$provider')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(strings.reasoning));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.text(strings.reasoningDefault),
+        const Offset(0, -320),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(strings.reasoningPersistentHint), findsOneWidget);
+      await tester.tap(find.text('∞ Persistant'));
+      await tester.pumpAndSettle();
+      expect(config.models, {
+        (provider == 'openai' ? id : 'chatgpt_account:$id'): 'persistent',
+      });
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   group('sanitized model catalogue parsing', () {
     test(
       'local capabilities come from the PC and offline models stay disabled',

@@ -77,6 +77,8 @@ class ModelReasoningOption {
         return strings.reasoningXhigh;
       case 'ultra':
         return 'Ultra';
+      case 'persistent':
+        return strings.reasoningPersistent;
     }
     return id;
   }
@@ -230,14 +232,18 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                 children: [
                   Icon(Icons.tune_rounded, color: palette.accent, size: 18),
                   const SizedBox(width: 8),
-                  Text(
-                    _provider == null
-                        ? strings.availableModels
-                        : _providerName(_provider, strings),
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: palette.textPrimary,
+                  Expanded(
+                    child: Text(
+                      _provider == null
+                          ? strings.availableModels
+                          : _providerName(_provider, strings),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
                     ),
                   ),
                 ],
@@ -746,52 +752,67 @@ class _ReasoningOptionsSheet extends StatelessWidget {
                 ),
               ),
             ),
-            ListView.separated(
-              shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-              itemCount: options.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 2),
-              itemBuilder: (context, index) {
-                final option = options[index];
-                final selected = option.id == currentId;
-                return Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => onSelected(option.id),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              option.label(strings),
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: selected
-                                    ? palette.accent
-                                    : palette.textPrimary,
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                itemCount: options.length,
+                separatorBuilder: (context, index) => const SizedBox(height: 2),
+                itemBuilder: (context, index) {
+                  final option = options[index];
+                  final selected = option.id == currentId;
+                  return Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => onSelected(option.id),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    option.label(strings),
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: selected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: selected
+                                          ? palette.accent
+                                          : palette.textPrimary,
+                                    ),
+                                  ),
+                                  if (option.id == 'persistent')
+                                    Text(
+                                      strings.reasoningPersistentHint,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: palette.textMuted,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
-                          ),
-                          if (selected)
-                            Icon(
-                              Icons.check_rounded,
-                              color: palette.accent,
-                              size: 18,
-                            ),
-                        ],
+                            if (selected)
+                              Icon(
+                                Icons.check_rounded,
+                                color: palette.accent,
+                                size: 18,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ],
         ),
