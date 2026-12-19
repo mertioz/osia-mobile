@@ -119,6 +119,14 @@ class OsiaStrings {
   final String otherProviders;
   final String reasoning;
   final String reasoningDefault;
+  String get reasoningOn => switch (languageCode) {
+    'fr' => 'Activé',
+    'zh' => '开启',
+    'ja' => 'オン',
+    'de' => 'Ein',
+    'es' => 'Activado',
+    _ => 'On',
+  };
   final String reasoningOff;
   final String reasoningNormal;
   final String reasoningMax;

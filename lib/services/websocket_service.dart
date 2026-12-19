@@ -707,12 +707,16 @@ class OsiaModel {
   final String availability;
   final int? contextWindow;
   final bool? toolCalls;
+  final bool? streaming;
+  final bool deprecated;
   final List<OsiaModelReasoningOption> reasoningOptions;
   final String selectedReasoning;
 
   bool get isLocal => provider == 'ollama' || provider == 'lmstudio';
   bool get visibleInPicker =>
-      selectable || (isLocal && availability == 'installed');
+      selectable ||
+      availability == 'stale' ||
+      (isLocal && availability == 'installed');
 
   const OsiaModel({
     required this.id,
@@ -725,13 +729,15 @@ class OsiaModel {
     this.availability = '',
     this.contextWindow,
     this.toolCalls,
+    this.streaming,
+    this.deprecated = false,
     this.reasoningOptions = const [],
     this.selectedReasoning = 'auto',
   });
 
-  factory OsiaModel.fromJson(dynamic raw) {
+  factory OsiaModel.fromJson(dynamic raw, {String? group}) {
     if (raw is String) {
-      return OsiaModel(id: raw, label: raw);
+      return OsiaModel(id: raw, label: raw, provider: group);
     }
     if (raw is Map) {
       final m = raw.cast<String, dynamic>();
@@ -745,11 +751,16 @@ class OsiaModel {
                   id)
               .toString();
       final desc = m['description']?.toString();
-      final provider = (m['providerId'] ?? m['provider'])?.toString();
+      final provider = (m['providerId'] ?? m['provider'] ?? group)
+          ?.toString()
+          .trim()
+          .toLowerCase();
+      final availability = (m['availability'] ?? '').toString();
       final rawModalities = m['inputModalities'];
       final facts = m['capabilities'];
       final contextWindow = facts is Map ? facts['context_window'] : null;
       final toolCalls = facts is Map ? facts['tool_calls'] : null;
+      final streaming = facts is Map ? facts['streaming'] : null;
       final modalities = rawModalities is List
           ? rawModalities
                 .map((value) => value.toString().trim().toLowerCase())
@@ -781,13 +792,17 @@ class OsiaModel {
         selectable:
             m['selectable'] != false &&
             m['usable'] != false &&
-            m['availability'] != 'installed',
+            m['lifecycle'] != 'retired' &&
+            (availability.isEmpty || availability == 'listed') &&
+            (provider != 'deepseek' || id == 'deepseek-flash'),
         catalogueSource: (m['source'] ?? '').toString(),
-        availability: (m['availability'] ?? '').toString(),
+        availability: availability,
         contextWindow: contextWindow is int && contextWindow > 0
             ? contextWindow
             : null,
         toolCalls: toolCalls is bool ? toolCalls : null,
+        streaming: streaming is bool ? streaming : null,
+        deprecated: m['lifecycle'] == 'deprecated',
         reasoningOptions: options,
         selectedReasoning: (reasoning['selected'] ?? 'auto')
             .toString()
@@ -843,12 +858,13 @@ class ModelProviderCatalogueEntry {
     final seen = <String>{};
     final models = rawModels is List
         ? rawModels
-              .map(OsiaModel.fromJson)
+              .map((raw) => OsiaModel.fromJson(raw, group: id))
               .where(
                 (model) =>
+                    model.provider == id &&
                     model.id.trim().isNotEmpty &&
                     model.visibleInPicker &&
-                    seen.add('${model.provider ?? id}\u0000${model.id}'),
+                    seen.add(model.id),
               )
               .toList()
         : <OsiaModel>[];
@@ -969,6 +985,8 @@ class ModelsListMessage extends OsiaMessage {
   final List<ModelProviderCatalogueEntry> providers;
   final String? current;
   final String? currentProvider;
+  final bool currentIsDefault;
+  final bool refreshing;
   final ChatGptAccountState account;
   final bool failed;
   const ModelsListMessage({
@@ -976,6 +994,8 @@ class ModelsListMessage extends OsiaMessage {
     this.providers = const [],
     this.current,
     this.currentProvider,
+    this.currentIsDefault = false,
+    this.refreshing = false,
     this.account = const ChatGptAccountState(),
     this.failed = false,
   });
@@ -989,7 +1009,12 @@ class OsiaReasoningConfig {
   /// Mirrors the PC's provider-qualified overrides for shared model IDs.
   static String modelKey(String? provider, String modelId) =>
       modelId.isNotEmpty &&
-          (provider == 'chatgpt_account' || provider == 'openrouter')
+          const {
+            'chatgpt_account',
+            'openrouter',
+            'ollama',
+            'lmstudio',
+          }.contains(provider)
       ? '$provider:$modelId'
       : modelId;
 
@@ -4816,7 +4841,7 @@ class WebSocketService {
 
   /// Ask the server for the list of available models.
   void sendGetModels() {
-    _send({'type': 'get_models'});
+    _send({'type': 'get_models', 'catalogue_only': true});
   }
 
   /// Tell the server to switch to [model] for subsequent generations.
@@ -8593,6 +8618,8 @@ class WebSocketService {
             providers: providers,
             current: current,
             currentProvider: currentProvider,
+            currentIsDefault: json['current_is_default'] == true,
+            refreshing: catalogue is Map && catalogue['refreshing'] == true,
             account: account,
             failed: catalogue is Map && catalogue['error'] == true,
           );

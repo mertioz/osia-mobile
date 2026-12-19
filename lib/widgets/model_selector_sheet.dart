@@ -37,7 +37,10 @@ class ModelSelectorState {
         service.state == ws.ConnectionState.disconnected;
     return ModelSelectorState(
       models: models,
-      isLoading: models.isEmpty && snapshot == null && !failed,
+      isLoading:
+          models.isEmpty &&
+          (snapshot == null || snapshot.refreshing) &&
+          !failed,
       errorMessage: failed && models.isEmpty ? error : null,
       reasoning: reasoning,
       reasoningReady: reasoningReady,
@@ -59,6 +62,8 @@ class ModelReasoningOption {
     switch (id) {
       case 'auto':
         return strings.reasoningDefault;
+      case 'on':
+        return strings.reasoningOn;
       case 'off':
         return strings.reasoningOff;
       case 'normal':

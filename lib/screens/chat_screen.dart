@@ -1805,16 +1805,23 @@ class _ChatScreenState extends State<ChatScreen> {
         :final models,
         :final current,
         :final currentProvider,
+        :final currentIsDefault,
+        :final failed,
       ):
-        setState(() {
-          _models = models;
-          // The PC is authoritative for the exact provider/model selection.
-          _selectedModel = current;
-          _selectedProvider = currentProvider;
-          if (current != null && current.isNotEmpty) {
-            widget.storage.setSelectedModel(current);
+        if (!failed) {
+          // A PC default is a live observation, not a saved user preference.
+          if (!currentIsDefault &&
+              current != null &&
+              current.isNotEmpty &&
+              current != _selectedModel) {
+            unawaited(widget.storage.setSelectedModel(current));
           }
-        });
+          setState(() {
+            _models = models;
+            _selectedModel = current;
+            _selectedProvider = currentProvider;
+          });
+        }
         _updateSlashPalette();
         // If the model selector sheet is currently open, push the fresh
         // list into it so it stops spinning.
@@ -6375,12 +6382,10 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       if (chosen != null &&
           picked != null &&
-          (chosen != _selectedModel || picked!.provider != _selectedProvider)) {
-        setState(() {
-          _selectedModel = chosen;
-          _selectedProvider = picked!.provider;
-        });
-        await widget.storage.setSelectedModel(chosen);
+          (_wsService.latestModels?.currentIsDefault == true ||
+              chosen != _selectedModel ||
+              picked!.provider != _selectedProvider)) {
+        // Only the PC can confirm that a still-listed model was accepted.
         _wsService.sendSetModel(chosen, provider: picked!.provider);
       }
     } finally {
@@ -6453,8 +6458,16 @@ class _ChatScreenState extends State<ChatScreen> {
   String _currentModelLabel(OsiaStrings strings) {
     final id = _selectedModel;
     if (id == null || id.isEmpty) return strings.model;
-    final found = _models.where((m) => m.id == id).toList();
-    return found.isNotEmpty ? found.first.label : id;
+    final provider = _selectedProvider;
+    for (final model in _models) {
+      if (model.id == id &&
+          (provider == null ||
+              provider.isEmpty ||
+              model.provider == provider)) {
+        return model.label;
+      }
+    }
+    return id;
   }
 
   @override
