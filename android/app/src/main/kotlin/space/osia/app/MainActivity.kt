@@ -8,6 +8,13 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ApkUpdates.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "space.osia.app/device_info"
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "model") result.success(android.os.Build.MODEL)
+            else result.notImplemented()
+        }
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

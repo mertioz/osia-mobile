@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -2377,6 +2378,32 @@ class WebSocketService {
   final String ip;
   final String token;
   final String _mobileDeviceId = _newMobileDeviceId();
+  Map<String, String>? _deviceProfile;
+
+  Future<void> _prepareDeviceProfile() async {
+    final prefs = storage;
+    if (prefs == null || _deviceProfile != null) return;
+    final profile = <String, String>{
+      if (Platform.isAndroid) 'platform': 'android',
+      if (Platform.isIOS) 'platform': 'ios',
+    };
+    try {
+      profile['id'] = await prefs.historyId();
+    } catch (_) {
+      // The per-session device_id still works if secure storage is unavailable.
+    }
+    if (Platform.isAndroid) {
+      try {
+        const channel = MethodChannel('space.osia.app/device_info');
+        final model = await channel.invokeMethod<String>('model');
+        if (model != null && model.isNotEmpty) profile['model'] = model;
+      } catch (_) {
+        // A missing native channel must not prevent pairing.
+      }
+    }
+    _deviceProfile = profile;
+  }
+
   String _clientLocale = '';
   String _browserProgressSessionId = '';
   String _browserProgressRunId = '';
@@ -4069,7 +4096,14 @@ class WebSocketService {
             emitDisconnected: false,
           );
         }
-        await closeBeforeConnect;
+        await Future.wait([
+          closeBeforeConnect,
+          if (storage != null && _deviceProfile == null)
+            _prepareDeviceProfile().timeout(
+              const Duration(milliseconds: 350),
+              onTimeout: () {},
+            ),
+        ]);
         if (!_isCurrentConnect(connectGeneration)) return;
         await _doConnect(reason: reason, connectGeneration: connectGeneration);
       }).then<void>(
@@ -5165,6 +5199,7 @@ class WebSocketService {
       'type': 'get_document_status',
       'schema_version': 1,
       'device_id': _mobileDeviceId,
+      if (_deviceProfile != null) 'device_profile': _deviceProfile,
       'scopes': <Map<String, String>>[
         for (final key in scopes.take(8))
           <String, String>{
@@ -8161,6 +8196,7 @@ class WebSocketService {
         'type': 'auth',
         'token': token,
         'device_id': _mobileDeviceId,
+        if (_deviceProfile != null) 'device_profile': _deviceProfile,
         'event_cursors': Map<String, int>.from(_lastApplicationSequence),
       });
     } on TimeoutException {

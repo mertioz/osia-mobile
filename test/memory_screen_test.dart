@@ -109,8 +109,8 @@ void main() {
     PackageInfo.setMockInitialValues(
       appName: 'OSIA',
       packageName: 'space.osia.app',
-      version: '0.9.76',
-      buildNumber: '40',
+      version: '0.9.77',
+      buildNumber: '41',
       buildSignature: 'test',
     );
     frames = [];

@@ -17,7 +17,6 @@ import '../services/websocket_service.dart' as ws;
 import '../theme.dart';
 import '../widgets/direct_update_dialog.dart';
 import 'legal_screen.dart';
-import 'onboarding_screen.dart';
 import 'memory_screen.dart';
 import 'providers_screen.dart';
 
@@ -214,13 +213,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Navigator.of(
       context,
     ).push(slideFadeRoute(MemoryScreen(wsService: widget.wsService)));
-  }
-
-  void _openIntroduction() {
-    final navigator = Navigator.of(context);
-    navigator.push(
-      slideFadeRoute(OnboardingScreen.replay(onClosed: () => navigator.pop())),
-    );
   }
 
   void _restartServer() {
@@ -538,26 +530,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       palette: palette,
                     ),
                   ],
-                ),
-              ),
-
-              // ── Help + Connection ────────────────────────────────────
-              _SectionHeader(
-                key: const Key('settings-help-section'),
-                label: widget.languageController.code == 'fr' ? 'Aide' : 'Help',
-                palette: palette,
-              ),
-              _SectionCard(
-                palette: palette,
-                padding: EdgeInsets.zero,
-                child: _NavTile(
-                  key: const Key('show-mobile-guide'),
-                  icon: Icons.menu_book_rounded,
-                  title: widget.languageController.code == 'fr'
-                      ? 'Revoir la présentation'
-                      : 'Replay the introduction',
-                  onTap: _openIntroduction,
-                  palette: palette,
                 ),
               ),
 
@@ -1151,7 +1123,6 @@ class _NavTile extends StatelessWidget {
   final VoidCallback onTap;
   final OsiaPalette palette;
   const _NavTile({
-    super.key,
     required this.icon,
     required this.title,
     this.subtitle,

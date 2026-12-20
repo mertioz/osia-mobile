@@ -3,13 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'guide_progress.dart';
 import 'l10n.dart';
 import 'legal_manifest.dart';
 import 'nav.dart';
 import 'screens/chat_screen.dart';
 import 'screens/connection_screen.dart';
-import 'screens/onboarding_screen.dart';
 import 'screens/legal_screen.dart';
 import 'services/audio_service.dart';
 import 'services/background_connection_service.dart';
@@ -63,8 +61,6 @@ class _OsiaAppState extends State<OsiaApp> {
 
   bool? _configured;
   bool _loading = true;
-  bool _showAutomaticGuide = false;
-  GuideProgress? _automaticGuideProgress;
   LegalStartupDecision _legalDecision = const LegalStartupDecision(
     requiresTermsAcceptance: false,
     showsPrivacyUpdate: false,
@@ -87,7 +83,6 @@ class _OsiaAppState extends State<OsiaApp> {
   void _checkUpdates() {
     if (!mounted ||
         _loading ||
-        _showAutomaticGuide ||
         _legalDecision.requiresTermsAcceptance ||
         _legalDecision.showsPrivacyUpdate) {
       return;
@@ -104,22 +99,6 @@ class _OsiaAppState extends State<OsiaApp> {
   }
 
   Future<void> _bootstrap() async {
-    // Resolve guide eligibility before this bootstrap writes the detected
-    // language. Every previously launched build has a language key, so the
-    // absence of all pre-guide keys is deterministic fresh-install evidence.
-    try {
-      final decision = await GuideProgressService(
-        _storage,
-      ).prepareLaunch().timeout(const Duration(seconds: 3));
-      _showAutomaticGuide = decision.showAutomatically;
-      _automaticGuideProgress = decision.progress;
-    } catch (_) {
-      // A storage failure must never block access to pairing or chat. Failing
-      // closed also prevents an uncertain profile from seeing automatic UI.
-      _showAutomaticGuide = false;
-      _automaticGuideProgress = null;
-    }
-
     // Restore the saved palette before the first paint so the UI doesn't
     // briefly flash the default theme.
     try {
@@ -280,16 +259,6 @@ class _OsiaAppState extends State<OsiaApp> {
               );
             });
           }
-        },
-      );
-    }
-    if (_showAutomaticGuide && _automaticGuideProgress != null) {
-      return OnboardingScreen(
-        storage: _storage,
-        initialProgress: _automaticGuideProgress!,
-        onClosed: () {
-          if (!mounted) return;
-          setState(() => _showAutomaticGuide = false);
         },
       );
     }

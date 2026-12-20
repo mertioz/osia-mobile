@@ -32,6 +32,7 @@ class StorageService {
   static const _keyLanguage = 'osia_language';
   static const _keyAutoTts = 'osia_auto_tts';
   static const _keyLiveApi = 'osia_liveapi_enabled';
+  static const _keyHistoryId = 'osia_mobile_history_id';
   static const _keyRelayDeviceId = 'osia_relay_device_id';
   static const _keyNotificationsEnabled = 'osia_notifications_enabled';
   static const _keyBackgroundConnectionEnabled =
@@ -41,25 +42,6 @@ class StorageService {
   static const _keyAcceptedTermsVersion = 'osia_accepted_terms_version';
   static const _keyAcceptedTermsAt = 'osia_accepted_terms_at';
   static const _keySeenPrivacyVersion = 'osia_seen_privacy_version';
-  static const _keyGuideState = 'osia_mobile_guide_state_v1';
-
-  static const List<String> _preGuideKeys = <String>[
-    _keyTailscaleIp,
-    _keyToken,
-    _keyThemeKey,
-    _keySelectedModel,
-    _keyLanguage,
-    _keyAutoTts,
-    _keyLiveApi,
-    _keyRelayDeviceId,
-    _keyNotificationsEnabled,
-    _keyBackgroundConnectionEnabled,
-    _keyShownNotificationIds,
-    _keyLanPairings,
-    _keyAcceptedTermsVersion,
-    _keyAcceptedTermsAt,
-    _keySeenPrivacyVersion,
-  ];
 
   /// Default/fallback server host. Normal connections resolve the current
   /// quick-tunnel host through rendezvous; only the token is asked for.
@@ -133,6 +115,22 @@ class StorageService {
   /// Read the saved token, or `null` if never set.
   Future<String?> getToken() async {
     return _safeRead(_keyToken);
+  }
+
+  // Local installation alias for the paired PC. Never used by the relay,
+  // authentication, or document ownership. Keep it across re-pairing.
+  Future<String> historyId() async {
+    final existing = await _storage.read(key: _keyHistoryId);
+    if (existing != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(existing)) {
+      return existing;
+    }
+    final random = Random.secure();
+    final id = List.generate(
+      32,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    await _storage.write(key: _keyHistoryId, value: id);
+    return id;
   }
 
   Future<String> getOrCreateRelayDeviceId() async {
@@ -353,25 +351,6 @@ class StorageService {
 
   Future<void> recordPrivacySeen(String version) async {
     await _storage.write(key: _keySeenPrivacyVersion, value: version);
-  }
-
-  // ── Offline guide ──────────────────────────────────────────────────────
-
-  Future<String?> getGuideState() => _safeRead(_keyGuideState);
-
-  Future<void> setGuideState(String json) async {
-    await _storage.write(key: _keyGuideState, value: json);
-  }
-
-  /// True when this secure-storage profile contains evidence that an earlier
-  /// OSIA Mobile build has already run. This is checked before bootstrap writes
-  /// the detected language, so a missing guide key never opts existing users
-  /// into automatic onboarding after an update.
-  Future<bool> hasPreGuideAppState() async {
-    for (final key in _preGuideKeys) {
-      if (await _safeRead(key) != null) return true;
-    }
-    return false;
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────

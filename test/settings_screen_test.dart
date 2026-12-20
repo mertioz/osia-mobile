@@ -588,43 +588,6 @@ void main() {
     },
   );
 
-  testWidgets('Help replays the introduction without changing app settings', (
-    tester,
-  ) async {
-    final harness = await pumpSettings(tester, notificationsEnabled: true);
-    await harness.storage.setToken('preserved-token');
-    await harness.storage.setThemeKey('rose');
-    await harness.storage.setAutoTts(true);
-    await harness.storage.setSelectedModel('demo-provider/demo-model');
-    final savedGuideState = await harness.storage.getGuideState();
-    final settingsMessageCount = harness.wsService.sentTypes.length;
-
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('show-mobile-guide')),
-      300,
-    );
-    await tester.tap(find.byKey(const Key('show-mobile-guide')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byKey(const Key('onboarding-screen')), findsOneWidget);
-    expect(find.byKey(const Key('onboarding-progress')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('onboarding-close')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byType(SettingsScreen), findsOneWidget);
-    expect(await harness.storage.getToken(), 'preserved-token');
-    expect(await harness.storage.getThemeKey(), 'rose');
-    expect(await harness.storage.getAutoTts(), isTrue);
-    expect(await harness.storage.getNotificationsEnabled(), isTrue);
-    expect(await harness.storage.getGuideState(), savedGuideState);
-    expect(
-      await harness.storage.getSelectedModel(),
-      'demo-provider/demo-model',
-    );
-    expect(harness.wsService.sentTypes, hasLength(settingsMessageCount));
-  });
-
   for (final languageCode in osiaSupportedLanguages) {
     testWidgets('language picker applies and saves $languageCode', (
       tester,
@@ -655,49 +618,19 @@ void main() {
     });
   }
 
-  for (final languageCode in <String>['en', 'fr']) {
-    testWidgets(
-      'Help is unique and immediately before Connection in $languageCode',
-      (tester) async {
-        final harness = await pumpSettings(tester, languageCode: languageCode);
-        harness.wsService.emitConfig();
-        await tester.pump();
-
-        final help = find.byKey(const Key('settings-help-section'));
-        final connection = find.byKey(const Key('settings-connection-section'));
-        expect(help, findsOneWidget);
-        expect(connection, findsOneWidget);
-        expect(find.byKey(const Key('show-mobile-guide')), findsOneWidget);
-
-        final sections = tester.widget<Column>(
-          find.byKey(const Key('settings-sections')),
-        );
-        final helpIndex = sections.children.indexWhere(
-          (child) => child.key == const Key('settings-help-section'),
-        );
-        final connectionIndex = sections.children.indexWhere(
-          (child) => child.key == const Key('settings-connection-section'),
-        );
-        expect(helpIndex, greaterThan(0));
-        expect(connectionIndex, helpIndex + 2);
-
-        expect(
-          find.descendant(
-            of: help,
-            matching: find.text(languageCode == 'fr' ? 'AIDE' : 'HELP'),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: connection,
-            matching: find.text(
-              languageCode == 'fr' ? 'CONNEXION' : 'CONNECTION',
-            ),
-          ),
-          findsOneWidget,
-        );
-      },
-    );
+  for (final languageCode in osiaSupportedLanguages) {
+    testWidgets('Settings keeps the connection controls in $languageCode', (
+      tester,
+    ) async {
+      final harness = await pumpSettings(tester, languageCode: languageCode);
+      harness.wsService.emitConfig();
+      await tester.pump();
+      final connection = find.byKey(const Key('settings-connection-section'));
+      await tester.scrollUntilVisible(connection, 300);
+      expect(connection, findsOneWidget);
+      expect(find.byKey(const Key('settings-help-section')), findsNothing);
+      expect(find.byKey(const Key('show-mobile-guide')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   }
 }

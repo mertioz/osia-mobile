@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:osia_mobile/chat_status.dart';
-import 'package:osia_mobile/guide/onboarding_content.dart';
 import 'package:osia_mobile/services/websocket_service.dart';
 
 Map<String, dynamic> status({String connection = 'account'}) => {
@@ -43,18 +42,6 @@ Map<String, dynamic> status({String connection = 'account'}) => {
 };
 
 void main() {
-  test(
-    'the onboarding guide explains slash commands and past-chat context',
-    () {
-      final chat = onboardingSlides.singleWhere((slide) => slide.id == 'chat');
-      for (final language in ['en', 'fr', 'zh', 'ja', 'de', 'es']) {
-        final text = chat.body.resolve(language);
-        expect(text, contains('/'));
-        expect(text, contains('@'));
-      }
-    },
-  );
-
   test('account status only projects model, context and provider quota', () {
     final snapshot = ChatStatusSnapshot.fromJson(status());
     final rows = snapshot.rows(french: true);
