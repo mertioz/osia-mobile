@@ -28,6 +28,12 @@ flutter pub get
 flutter build apk --release
 ```
 
+`pubspec.yaml` is the canonical source for the app version and build number;
+Flutter maps the `+buildNumber` suffix to Android `versionCode`. Keep
+`integration_test` in `dev_dependencies`. A release build regenerates Android's
+ignored plugin registrant without dev-only plugins, so run the Flutter build
+command above instead of editing or committing `GeneratedPluginRegistrant.java`.
+
 Official builds enable LAN, WebRTC and the secure signaling socket. The legacy
 `relay_fallback_v1` build flag keeps that socket available for pairing and ICE.
 The public Worker decides whether application traffic may use the relay.
